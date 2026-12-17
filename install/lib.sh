@@ -141,7 +141,7 @@ run_long() {
                 eta="taking longer than estimated"
             fi
             detail="$(tail -c 20000 "$log" 2>/dev/null | grep -aE '^#[0-9]+ \[' | tail -1 \
-                      | sed -E 's/^#[0-9]+ //' | cut -c1-$((w - 8)))"
+                      | sed -E 's/^#[0-9]+ //' | cut -c1-$((w - 8)))" || detail=""
             printf '\033[1A\r\033[2K    %s%s%s %s%s%s%s%s  %s  %s%s%s\n\033[2K      %s%s%s' \
                 "$ACC" "${G_SPIN:$((i % ${#G_SPIN})):1}" "$RST" \
                 "$ACC" "$(repeat "$G_FULL" "$fill")" "$DIM" "$(repeat "$G_EMPTY" $((barw - fill)))" "$RST" \
