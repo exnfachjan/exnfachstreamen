@@ -77,6 +77,7 @@ def render(tenants):
                 "ENABLE_SUNSHINE": "0",
                 "OBS_PREVIEW": "${OBS_PREVIEW:-0}",
                 "OBS_ENCODER": "${OBS_ENCODER:-auto}",
+                "OBS_X264_PRESET": "${OBS_X264_PRESET:-veryfast}",
             },
             "volumes": [f"obs_config_{tid}:/config", f"./data/tenants/{tid}/media:/media",
                         f"./data/logs/obs-{tid}:/config/.config/obs-studio/logs"],

@@ -36,6 +36,7 @@ services:
       # Encoder: auto = VAAPI when the iGPU can encode, x264 otherwise. Set
       # on every OBS start together with canvas and bitrates (obs/entrypoint.sh).
       OBS_ENCODER: ${OBS_ENCODER:-auto}
+      OBS_X264_PRESET: ${OBS_X264_PRESET:-veryfast}
     volumes:
       - obs_config:/config
       - ./data/media:/media

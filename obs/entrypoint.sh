@@ -71,8 +71,15 @@ if [ "$ENCODER" = vaapi ]; then
         "$VBITRATE" > "$PROFILE/streamEncoder.json"
 else
     set_ini "$B" AdvOut Encoder obs_x264
-    printf '{"rate_control": "CBR", "bitrate": %s, "preset": "veryfast", "profile": "high", "tune": "", "x264opts": "", "keyint_sec": 2}\n' \
-        "$VBITRATE" > "$PROFILE/streamEncoder.json"
+    # OBS_X264_PRESET: veryfast is the quality default; superfast or
+    # ultrafast when the CPU cannot keep up (live log: speed below 1.0x).
+    case "${OBS_X264_PRESET:-veryfast}" in
+        ultrafast|superfast|veryfast|faster|fast|medium) PRESET="${OBS_X264_PRESET:-veryfast}" ;;
+        *) PRESET=veryfast ;;
+    esac
+    printf '{"rate_control": "CBR", "bitrate": %s, "preset": "%s", "profile": "high", "tune": "", "x264opts": "", "keyint_sec": 2}\n' \
+        "$VBITRATE" "$PRESET" > "$PROFILE/streamEncoder.json"
+    ENCODER="x264 ($PRESET)"
 fi
 echo "obs: ${CX}x${CY}@${FPS}, $ENCODER at ${VBITRATE} kbps, audio ${ABITRATE} kbps (fixed, set on every start)"
 
