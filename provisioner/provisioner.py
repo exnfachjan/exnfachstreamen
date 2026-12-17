@@ -85,7 +85,7 @@ def render(tenants):
         }
         if igpu:
             obs["devices"] = ["/dev/dri:/dev/dri"]
-            obs["environment"]["LIBVA_DRIVER_NAME"] = "${LIBVA_DRIVER_NAME:-i965}"
+            obs["environment"]["VA_DRIVER"] = "${VA_DRIVER:-auto}"
         services[f"obs-{tid}"] = obs
         services[f"watchdog-{tid}"] = {
             "image": WATCHDOG_IMAGE,

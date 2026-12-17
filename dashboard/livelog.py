@@ -96,6 +96,9 @@ def _sources(t):
     """(label, path) for every file that belongs to streamer t right now."""
     out = [("watchdog", LOG_DIR / f"watchdog-{t.id}.log")]
     obs_dir = LOG_DIR / f"obs-{t.id}"
+    # The container's console: the gpu check, crash reports, anything OBS
+    # prints outside its own log file.
+    out.append(("console", obs_dir / "console.log"))
     try:
         newest = max(obs_dir.glob("*.txt"), key=lambda p: p.stat().st_mtime)
         out.append(("obs", newest))

@@ -181,7 +181,7 @@ ARG TARGETARCH
 # legacy Media SDK runtime in libmfx1 is the one that can drive it.
 RUN if [ "$TARGETARCH" = "amd64" ]; then \
         apt-get update && apt-get install -y --no-install-recommends \
-            intel-media-va-driver i965-va-driver vainfo \
+            intel-media-va-driver-non-free i965-va-driver vainfo \
             libvpl2 libmfx1 \
             # CEF is a full Chromium: it drags in the GTK/ATK/NSS stack even
             # headless, and dlopen failures here are silent - the browser

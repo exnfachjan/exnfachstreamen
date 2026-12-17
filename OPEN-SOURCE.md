@@ -17,7 +17,7 @@ then regenerate this one).
 | [Qt 6](https://www.qt.io/) | OBS user interface toolkit | LGPL-3.0 |
 | [Mesa](https://mesa3d.org/) | Software OpenGL (llvmpipe) for OBS | MIT |
 | [PulseAudio](https://www.freedesktop.org/wiki/Software/PulseAudio/) | Audio server for OBS's mixer | LGPL-2.1-or-later |
-| [Intel Media Driver, libva](https://github.com/intel/media-driver) | Hardware encoding on Intel GPUs | MIT, BSD-3-Clause |
+| [Intel Media Driver, libva](https://github.com/intel/media-driver) | Hardware encoding on Intel GPUs (Ubuntu's non-free build, which adds the full H.264 encoder) | MIT, BSD-3-Clause; the non-free build also carries Intel's redistributable binary parts |
 | [FFmpeg](https://ffmpeg.org/) | RTMP bridge, Twitch relays, clip conversion, OBS media sources | LGPL-2.1-or-later, GPL-2.0-or-later parts |
 | [x264](https://www.videolan.org/developers/x264.html) | H.264 software encoder | GPL-2.0-or-later |
 | [srt-live-server (OpenIRL)](https://github.com/OpenIRL/srt-live-server) | SRT ingest, stream keys, statistics | MIT |

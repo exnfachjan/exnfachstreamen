@@ -2,7 +2,23 @@
 set -e
 
 CONF="$HOME/.config/obs-studio"
-mkdir -p "$CONF/basic/profiles/IRL" "$CONF/basic/scenes"
+mkdir -p "$CONF/basic/profiles/IRL" "$CONF/basic/scenes" "$CONF/logs"
+
+# Everything this script and OBS print also goes to logs/console.log, which
+# is data/logs/obs-<id>/ on the host: the dashboard's live log shows it.
+# OBS's own log file ends without a word when OBS crashes; this one does not.
+CONSOLE="$CONF/logs/console.log"
+[ -f "$CONSOLE" ] && [ "$(stat -c %s "$CONSOLE")" -gt 2000000 ] && : > "$CONSOLE"
+exec > >(tee -a "$CONSOLE") 2>&1
+
+# A crash report from the previous run (OBS writes one per crash) goes into
+# the console once, then is removed, so the live log shows why OBS died.
+for f in "$CONF"/crashes/*.txt; do
+    [ -f "$f" ] || continue
+    echo "obs: the previous run crashed - report $(basename "$f"):"
+    head -n 40 "$f" | sed 's/^/obs crash: /'
+    rm -f "$f"
+done
 
 PROFILE="$CONF/basic/profiles/IRL"
 SEED=/opt/obs-config-seed/profile-basic.ini
@@ -36,16 +52,59 @@ CX=$(seed BaseCX); CY=$(seed BaseCY); FPS=$(seed FPSCommon)
 VBITRATE=$(seed VBitrate); ABITRATE=$(seed ABitrate)
 VBITRATE=${VBITRATE:-6000}; ABITRATE=${ABITRATE:-160}
 
-# Hardware encoding when the iGPU is passed in (docker-compose.igpu.yml) and
-# its VA driver can encode H.264 with the full EncSlice path; x264 otherwise.
-# OBS_ENCODER=x264 or vaapi in .env overrides the detection.
+# ---- hardware encoder: tested, not assumed ----------------------------
+# With the iGPU passed in (docker-compose.igpu.yml), the container encodes a
+# short test clip on it before OBS starts - same size, frame rate and
+# bitrate as the stream - once per VA driver variant, and OBS gets the first
+# one that really works:
+#   iHD          full encoder (intel-media-va-driver-non-free)
+#   i965         the older driver for Gen9 and earlier (Kaby Lake)
+#   iHD + LP     low-power VDENC path, needs HuC firmware on Gen9
+# VA_DRIVER=iHD|i965|iHD-lp in .env skips the search.
+# OBS_ENCODER=x264 opts out of the iGPU entirely; vaapi insists on it.
+va_try() {   # va_try DRIVER LOWPOWER -> 0 if a real encode works
+    local out rc=0
+    out=$(LIBVA_DRIVER_NAME="$1" timeout 30 ffmpeg -hide_banner -nostdin -loglevel error \
+            -init_hw_device vaapi=va:/dev/dri/renderD128 -filter_hw_device va \
+            -f lavfi -i "testsrc2=size=${CX}x${CY}:rate=${FPS}" -frames:v $((FPS * 2)) \
+            -vf format=nv12,hwupload -c:v h264_vaapi -profile:v high -low_power "$2" \
+            -b:v "${VBITRATE}k" -maxrate "${VBITRATE}k" -f null - 2>&1) || rc=$?
+    if [ "$rc" = 0 ]; then
+        echo "gpu check: $1$([ "$2" = 1 ] && echo ' low-power') encodes ${CX}x${CY}@${FPS} - ok"
+    else
+        echo "gpu check: $1$([ "$2" = 1 ] && echo ' low-power') failed (exit $rc): $(printf '%s' "$out" | tail -n 2 | tr '\n' ' ')"
+    fi
+    return "$rc"
+}
+
 ENCODER="${OBS_ENCODER:-auto}"
-if [ "$ENCODER" = auto ]; then
-    ENCODER=x264
-    if [ -e /dev/dri/renderD128 ] && command -v vainfo >/dev/null \
-        && vainfo --display drm --device /dev/dri/renderD128 2>/dev/null \
-           | grep -qE 'VAProfileH264(High|Main)[[:space:]]*:[[:space:]]*VAEntrypointEncSlice$'; then
+VA_DRV=""; VA_LP=0
+if [ "$ENCODER" != x264 ]; then
+    if [ ! -e /dev/dri/renderD128 ]; then
+        echo "gpu check: no /dev/dri/renderD128 in this container - is docker-compose.igpu.yml in COMPOSE_FILE?"
+    elif ! command -v ffmpeg >/dev/null; then
+        echo "gpu check: ffmpeg missing in the image, cannot test the iGPU"
+    else
+        case "${VA_DRIVER:-auto}" in
+            iHD)    candidates="iHD:0" ;;
+            i965)   candidates="i965:0" ;;
+            iHD-lp) candidates="iHD:1" ;;
+            *)      candidates="iHD:0 i965:0 iHD:1" ;;
+        esac
+        for c in $candidates; do
+            if va_try "${c%%:*}" "${c#*:}"; then VA_DRV="${c%%:*}"; VA_LP="${c#*:}"; break; fi
+        done
+    fi
+    if [ -n "$VA_DRV" ]; then
         ENCODER=vaapi
+        export LIBVA_DRIVER_NAME="$VA_DRV"
+    elif [ "$ENCODER" = vaapi ]; then
+        echo "gpu check: OBS_ENCODER=vaapi but no driver variant could encode - the stream will not start"
+        export LIBVA_DRIVER_NAME="${VA_DRIVER%-lp}"
+        [ "$LIBVA_DRIVER_NAME" = auto ] && unset LIBVA_DRIVER_NAME
+    else
+        echo "gpu check: no working iGPU encoder - falling back to x264 on the CPU"
+        ENCODER=x264
     fi
 fi
 
@@ -67,8 +126,10 @@ if [ "$ENCODER" = vaapi ]; then
     # ffmpeg_vaapi is registered as internal next to it and crashed OBS at
     # stream start here; the tex encoder picks its own frame path.
     set_ini "$B" AdvOut Encoder ffmpeg_vaapi_tex
-    printf '{"vaapi_device": "/dev/dri/renderD128", "profile": 100, "level": 40, "rate_control": "CBR", "bitrate": %s, "maxrate": 0, "bf": 0, "keyint_sec": 2}\n' \
-        "$VBITRATE" > "$PROFILE/streamEncoder.json"
+    OPTS=""; [ "$VA_LP" = 1 ] && OPTS="low_power=1"
+    printf '{"vaapi_device": "/dev/dri/renderD128", "profile": 100, "level": 40, "rate_control": "CBR", "bitrate": %s, "maxrate": 0, "bf": 0, "keyint_sec": 2, "ffmpeg_opts": "%s"}\n' \
+        "$VBITRATE" "$OPTS" > "$PROFILE/streamEncoder.json"
+    ENCODER="vaapi (${LIBVA_DRIVER_NAME:-default driver}${OPTS:+, $OPTS})"
 else
     set_ini "$B" AdvOut Encoder obs_x264
     # OBS_X264_PRESET: veryfast is the quality default; superfast or

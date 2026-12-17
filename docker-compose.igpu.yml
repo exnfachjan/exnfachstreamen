@@ -24,9 +24,6 @@ services:
     devices:
       - /dev/dri:/dev/dri
     environment:
-      # i965, not libva's default iHD: on Gen9 (Kaby Lake, e.g. the i7-7700
-      # of Hetzner's EX boxes) iHD offers H.264 encode only as low-power
-      # EncSliceLP, which needs HuC firmware and fails without it. i965 has
-      # the full EncSlice path there. Newer iGPUs (Gen11+) need iHD: set
-      # LIBVA_DRIVER_NAME=iHD in .env.
-      LIBVA_DRIVER_NAME: ${LIBVA_DRIVER_NAME:-i965}
+      # Which VA driver encodes is tested on every start (obs/entrypoint.sh,
+      # "gpu check" in the live log). auto tries iHD, i965, iHD low-power.
+      VA_DRIVER: ${VA_DRIVER:-auto}
