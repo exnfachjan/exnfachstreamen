@@ -86,8 +86,9 @@ def render(tenants):
         if igpu:
             obs["devices"] = ["/dev/dri:/dev/dri"]
             obs["environment"]["VA_DRIVER"] = "${VA_DRIVER:-auto}"
+            obs["environment"]["OBS_RENDER"] = "${OBS_RENDER:-auto}"
         services[f"obs-{tid}"] = obs
-        services[f"watchdog-{tid}"] = {
+        services[f"watchdog-{tid}"] = wd = {
             "image": WATCHDOG_IMAGE,
             "restart": "unless-stopped",
             "environment": {
@@ -100,6 +101,8 @@ def render(tenants):
             "volumes": [f"./data/tenants/{tid}/config:/data:ro", "./data/logs:/logs"],
             "depends_on": [f"obs-{tid}"],
         }
+        if igpu:
+            wd["environment"]["HW_DECODE"] = "${HW_DECODE:-1}"
         volumes[f"obs_config_{tid}"] = {}
     # JSON is valid YAML; no YAML library needed.
     doc = {"services": services}

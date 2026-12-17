@@ -372,10 +372,10 @@ memory and rewrites it on exit, so a live edit is discarded.
 - **Dynamic bitrate stops working.** VAAPI cannot change bitrate mid-stream, so
   OBS disables the feature: `Dynamic bitrate disabled. The encoder does not
   support on-the-fly bitrate reconfiguration.` x264 keeps it.
-- **The zero-copy path does not work here.** OBS renders through llvmpipe, so
-  frames arrive in system memory. `ffmpeg_vaapi_tex` logs `Failed to import VA
-  surface texture` and falls back to `ffmpeg_vaapi`, which round-trips every
-  frame through the CPU. Working, but not free.
+- **Zero-copy needs GPU drawing.** With the iGPU overlay OBS draws through
+  KasmVNC's DRI3 on the iGPU ("render check" in the live log), and frames go
+  to the encoder as textures. If the render check falls back to llvmpipe,
+  `ffmpeg_vaapi_tex` round-trips every frame through the CPU instead.
 
 ### QuickSync is not an option on this build
 
@@ -567,10 +567,11 @@ OBS's single output - the RTMP fan-out to Twitch is `-c copy`, no transcoding
 RTMP→SRT bridge is `-c copy` too. One 720p30 x264 `veryfast` stream is a small
 fraction of a 7700. The iGPU buys headroom, not feasibility.
 
-**The bigger CPU consumer is compositing, not encoding.** OBS renders through
-llvmpipe (`LIBGL_ALWAYS_SOFTWARE=1`), and `docker-compose.igpu.yml`
-deliberately does not change that - it hands over the encoder only. Cost scales
-with canvas pixels, so going 1080p roughly doubles it.
+**The bigger CPU consumer is compositing, not encoding.** In software
+(llvmpipe) it scales with canvas pixels and frame rate: 1080p60 fills an
+i7-7700 on its own and the stream stutters. `docker-compose.igpu.yml` moves
+drawing, encoding and the camera decode onto the iGPU; each step reports in
+the live log and falls back to the CPU on its own.
 
 **Resolution lives in the OBS profile:** `obs/config/profile-basic.ini` →
 `BaseCX/BaseCY` and `OutputCX/OutputCY`. The watchdog reads the canvas size

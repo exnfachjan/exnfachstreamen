@@ -98,6 +98,10 @@ TESTBILD_URL = os.environ.get("TESTBILD_URL", "http://dashboard:8000/testbild")
 # Browser overlays live in one scene that the dashboard fills (dashboard/
 # overlays.py); the watchdog nests it into every other scene, new ones too.
 ALERTS = "Alerts"
+# The camera feed is decoded on the iGPU (VAAPI) when one is passed in; on
+# the CPU a 1080p60 H.264 stream costs a core or more. docker-compose.igpu.yml
+# and the provisioner set HW_DECODE=1 next to the /dev/dri passthrough.
+HW_DECODE = os.environ.get("HW_DECODE", "0") in ("1", "true", "yes")
 # How often the watchdog checks that the test scene still exists. It cannot
 # be protected from deletion in OBS, so it is put back instead.
 ENSURE_EVERY = env_float("ENSURE_EVERY_SEC", 10.0)
@@ -305,16 +309,18 @@ def bootstrap(cl, live_scenes):
                 sceneItemEnabled=True, inputSettings={
                     "input": SRT_URL, "is_local_file": False, "buffering_mb": 2,
                     "reconnect_delay_sec": 1, "restart_on_activate": False,
-                    "clear_on_media_end": False, "hw_decode": False,
+                    "clear_on_media_end": False, "hw_decode": HW_DECODE,
                 })
         fit(cl, LIVE, INGEST)
         log.info("created %s -> %s", INGEST, SRT_URL)
-    elif cl.call("GetInputSettings", inputName=INGEST)["inputSettings"].get("input") != SRT_URL:
-        # An old OBS volume keeps the URL it was created with. Compared first,
-        # because setting it restarts the source.
-        cl.call("SetInputSettings", inputName=INGEST, inputSettings={"input": SRT_URL},
-                overlay=True)
-        log.info("updated %s -> %s", INGEST, SRT_URL)
+    else:
+        # An old OBS volume keeps the settings it was created with. Compared
+        # first, because setting them restarts the source.
+        have = cl.call("GetInputSettings", inputName=INGEST)["inputSettings"]
+        want = {"input": SRT_URL, "hw_decode": HW_DECODE}
+        if any(have.get(k) != v for k, v in want.items()):
+            cl.call("SetInputSettings", inputName=INGEST, inputSettings=want, overlay=True)
+            log.info("updated %s -> %s, hw_decode %s", INGEST, SRT_URL, HW_DECODE)
 
     if BRB_MEDIA not in inputs:
         cl.call("CreateInput", sceneName=BRB, inputName=BRB_MEDIA, inputKind="ffmpeg_source",

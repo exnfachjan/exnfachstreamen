@@ -141,6 +141,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libx264-164 libmbedtls14t64 libjansson4 libcurl4 libpci3 \
         libspeexdsp1 libudev1 libglib2.0-0 libpulse0 libasound2t64 \
         libgl1 libegl1 libgl1-mesa-dri libglx-mesa0 \
+        # glxinfo: the entrypoint checks which GPU OpenGL really runs on
+        mesa-utils \
         librist4 libsrt1.5-openssl libv4l-0 \
         libva2 libva-drm2 libva-x11-2 libxcb-xinput0 \
         # linux-capture.so's xcb dependencies. Without them it fails to
@@ -226,8 +228,9 @@ RUN chmod +x /entrypoint.sh
 
 ENV HOME=/config \
     DISPLAY=:99 \
-    QT_QPA_PLATFORM=xcb \
-    LIBGL_ALWAYS_SOFTWARE=1
+    QT_QPA_PLATFORM=xcb
+# No LIBGL_ALWAYS_SOFTWARE here: the entrypoint renders on the iGPU when one
+# is passed in and only falls back to software OpenGL when it is not.
 
 # 4455 obs-websocket (internal), 6080 noVNC (proxied by caddy),
 # 47984-47990/48010 tcp + 47998-48000 udp Sunshine/Moonlight

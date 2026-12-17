@@ -199,10 +199,42 @@ find "$CONF/plugin_config/obs-browser" -maxdepth 2 -name 'Singleton*' -exec rm -
 # KasmVNC is both the virtual display and the browser remote desktop
 # (server-side WebP/JPEG encode, web client on :6080). Auth is disabled here
 # because caddy's forward_auth gates /obs/* with the dashboard login.
-Xkasmvnc :99 -geometry 1920x1080 -depth 24 \
-    -websocketPort 6080 -interface 0.0.0.0 \
-    -httpd /usr/share/kasmvnc/www \
-    -SecurityTypes None -DisableBasicAuth -FrameRate 60 &
+#
+# Rendering: with the iGPU passed in, KasmVNC offers DRI3 (-hw3d), so OBS
+# composes every frame on the GPU and hands the texture straight to the
+# VAAPI encoder. Without it OBS draws with llvmpipe on the CPU - at 1080p60
+# that alone fills all cores and the stream stutters every few seconds.
+# OBS_RENDER=software forces the CPU path.
+start_x() {
+    Xkasmvnc :99 -geometry 1920x1080 -depth 24 \
+        -websocketPort 6080 -interface 0.0.0.0 \
+        -httpd /usr/share/kasmvnc/www \
+        -SecurityTypes None -DisableBasicAuth -FrameRate 60 "$@" &
+    XPID=$!
+    for _ in $(seq 1 50); do [ -e /tmp/.X11-unix/X99 ] && return 0; sleep 0.1; done
+}
+gl_renderer() { timeout 10 glxinfo -B 2>/dev/null | sed -n 's/^OpenGL renderer string: //p'; }
+
+RENDER=software
+if [ "${OBS_RENDER:-auto}" != software ] && [ -e /dev/dri/renderD128 ]; then
+    unset LIBGL_ALWAYS_SOFTWARE
+    start_x -hw3d -drinode /dev/dri/renderD128
+    GL="$(gl_renderer)"
+    case "$GL" in
+        ""|*llvmpipe*|*softpipe*|*Software*)
+            echo "render check: the iGPU gives no OpenGL here (${GL:-no answer}) - drawing on the CPU"
+            kill "$XPID" 2>/dev/null || true; wait "$XPID" 2>/dev/null || true
+            rm -f /tmp/.X99-lock /tmp/.X11-unix/X99
+            ;;
+        *)  RENDER=gpu
+            echo "render check: OBS draws on the iGPU ($GL)" ;;
+    esac
+fi
+if [ "$RENDER" = software ]; then
+    export LIBGL_ALWAYS_SOFTWARE=1
+    [ -e /tmp/.X11-unix/X99 ] || start_x
+    echo "render check: software OpenGL ($(gl_renderer)) - expect high CPU at 1080p60"
+fi
 
 # Dummy audio server so OBS's mixer has somewhere to live.
 pulseaudio --daemonize=yes --exit-idle-time=-1 --disallow-exit || true

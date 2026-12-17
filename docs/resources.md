@@ -15,9 +15,9 @@ X server.
 
 ## What actually costs CPU when nobody watches
 
-**The OBS preview.** OBS composites on the CPU here (`LIBGL_ALWAYS_SOFTWARE=1`,
-Mesa llvmpipe - also with the iGPU overlay, which only hands over the
-encoder). On top of rendering the program output for the stream, OBS renders
+**The OBS preview.** Without an iGPU, OBS composites on the CPU (Mesa
+llvmpipe); with the iGPU overlay it draws on the GPU when the "render check"
+in the live log says so. On top of rendering the program output for the stream, OBS renders
 its preview into the window every frame - for nobody, while the remote desktop
 is closed.
 
