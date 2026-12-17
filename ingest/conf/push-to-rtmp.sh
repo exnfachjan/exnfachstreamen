@@ -1,6 +1,6 @@
 #!/bin/sh
-# Wrapper for nginx-rtmp's exec_push (see the `restream` application in
-# nginx.conf): pulls the just-published stream back over localhost and
+# Wrapper for nginx-rtmp's exec_push (the per-streamer `restream-<id>`
+# applications in restream.d, written by dashboard/stack.py): pulls the just-published stream back over localhost and
 # pushes it to one external RTMP destination, connecting by IPv4 address
 # instead of by hostname.
 #
@@ -15,13 +15,16 @@
 # handshake in case the far end's routing/auth cares about it.
 #
 # args: $1 = source stream name (nginx's $name), $2 = destination host,
-#       $3 = destination app, $4 = destination stream key
+#       $3 = destination app, $4 = destination stream key,
+#       $5 = source application (nginx's $app, e.g. restream-main; files
+#            written before it existed lack it and mean the old `restream`)
 set -e
 
 SRC_NAME="$1"
 DEST_HOST="$2"
 DEST_APP="$3"
 DEST_KEY="$4"
+SRC_APP="${5:-restream}"
 
 IP=$(getent ahostsv4 "$DEST_HOST" 2>/dev/null | awk '{print $1; exit}')
 if [ -z "$IP" ]; then
@@ -47,7 +50,7 @@ fi
 # further, so cut both down as far as they go.
 exec /usr/bin/ffmpeg -nostdin -loglevel warning -stats -stats_period 2 \
     -fflags nobuffer -flags low_delay \
-    -i "rtmp://127.0.0.1:1935/restream/${SRC_NAME}" \
+    -i "rtmp://127.0.0.1:1935/${SRC_APP}/${SRC_NAME}" \
     -c copy -f flv -rtmp_buffer 100 \
     -rtmp_tcurl "rtmp://${DEST_HOST}/${DEST_APP}" \
     "rtmp://${IP}/${DEST_APP}/${DEST_KEY}"
