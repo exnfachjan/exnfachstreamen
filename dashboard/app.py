@@ -339,14 +339,21 @@ def stream(tid: str, action: str, request: Request):
     stack.obs(t, lambda cl: cl.call("StartStream"))
     # StartStream only says OBS accepted the request; whether the output
     # really runs (encoder opened, RTMP connected) shows a moment later.
+    lost = False
     for _ in range(16):
         time.sleep(0.5)
         try:
             if stack.obs(t, lambda cl: cl.call("GetStreamStatus"))["outputActive"]:
                 livelog.event(t, "OBS is streaming")
                 return {"ok": True}
-        except Exception:
+        except OBSError:
             pass
+        except Exception:
+            lost = True    # connection gone: OBS died right after the start
+    if lost:
+        livelog.event(t, "OBS crashed when the stream started - usually the encoder. "
+                         "Set OBS_ENCODER=x264 in .env to rule it out", "err")
+        bad("OBS crashed when the stream started. The live log shows the last lines before it.", 502)
     livelog.event(t, "OBS did not start streaming within 8 s - see the OBS lines above", "err")
     bad("OBS did not start the stream. The live log shows why.", 502)
 

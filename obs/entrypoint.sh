@@ -63,9 +63,10 @@ set_ini "$B" AdvOut Track1Bitrate "$ABITRATE"
 # keyint_sec 2: Twitch never flips a stream to live with longer keyframe
 # spacing, and rtmp_custom (see profile-basic.ini) does not enforce it.
 if [ "$ENCODER" = vaapi ]; then
-    # ffmpeg_vaapi, not ffmpeg_vaapi_tex: compositing runs in software GL,
-    # so there is no GPU texture to hand over - frames are uploaded instead.
-    set_ini "$B" AdvOut Encoder ffmpeg_vaapi
+    # ffmpeg_vaapi_tex: the id OBS lists as "FFmpeg VAAPI H.264". The plain
+    # ffmpeg_vaapi is registered as internal next to it and crashed OBS at
+    # stream start here; the tex encoder picks its own frame path.
+    set_ini "$B" AdvOut Encoder ffmpeg_vaapi_tex
     printf '{"vaapi_device": "/dev/dri/renderD128", "profile": 100, "level": 40, "rate_control": "CBR", "bitrate": %s, "maxrate": 0, "bf": 0, "keyint_sec": 2}\n' \
         "$VBITRATE" > "$PROFILE/streamEncoder.json"
 else
@@ -120,6 +121,12 @@ EOF
 # Safe unconditionally: this runs as PID 1's child in a fresh container
 # process tree, so any :99 server the lock refers to is already gone.
 rm -f /tmp/.X99-lock /tmp/.X11-unix/X99
+
+# Same story for the browser engine: a crashed OBS leaves CEF's Singleton*
+# lock files in its profile, and every later start then fails with
+# "CEF failed to initialize. Exit code: 21" (profile in use) - every
+# browser source (Testbild, BRB player, alerts) stays blank until removed.
+find "$CONF/plugin_config/obs-browser" -maxdepth 2 -name 'Singleton*' -exec rm -f {} + 2>/dev/null || true
 
 # KasmVNC is both the virtual display and the browser remote desktop
 # (server-side WebP/JPEG encode, web client on :6080). Auth is disabled here
