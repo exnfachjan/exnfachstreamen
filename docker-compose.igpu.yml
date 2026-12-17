@@ -16,8 +16,9 @@
 # No group_add for the `render` group: the obs container runs as root, which
 # opens /dev/dri/renderD128 regardless of its group.
 #
-# The encoder itself is NOT selected here - it's an OBS profile setting, made
-# once in the OBS UI over noVNC and then persisted in the obs_config volume.
+# The encoder follows automatically: obs/entrypoint.sh finds the render node,
+# checks that the VA driver can encode H.264 and sets OBS to VAAPI on every
+# start (OBS_ENCODER in .env overrides).
 services:
   obs:
     devices:

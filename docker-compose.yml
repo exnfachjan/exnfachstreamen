@@ -31,6 +31,9 @@ services:
       # when nobody is looking; see docs/resources.md.
       ENABLE_SUNSHINE: ${ENABLE_SUNSHINE:-0}
       OBS_PREVIEW: ${OBS_PREVIEW:-0}
+      # Encoder: auto = VAAPI when the iGPU can encode, x264 otherwise. Set
+      # on every OBS start together with canvas and bitrates (obs/entrypoint.sh).
+      OBS_ENCODER: ${OBS_ENCODER:-auto}
     volumes:
       - obs_config:/config
       - ./data/media:/media

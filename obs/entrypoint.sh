@@ -4,12 +4,76 @@ set -e
 CONF="$HOME/.config/obs-studio"
 mkdir -p "$CONF/basic/profiles/IRL" "$CONF/basic/scenes"
 
-# Seed profile + service config on first run only (dashboard mutates these later
-# via obs-websocket; never clobber them on restart).
-if [ ! -f "$CONF/basic/profiles/IRL/basic.ini" ]; then
-    cp /opt/obs-config-seed/profile-basic.ini "$CONF/basic/profiles/IRL/basic.ini"
-    cp /opt/obs-config-seed/service.json      "$CONF/basic/profiles/IRL/service.json"
+PROFILE="$CONF/basic/profiles/IRL"
+SEED=/opt/obs-config-seed/profile-basic.ini
+
+# Seed profile + service config on first run only (the dashboard sets the
+# stream target via obs-websocket; service.json is never clobbered).
+if [ ! -f "$PROFILE/basic.ini" ]; then
+    cp "$SEED"                           "$PROFILE/basic.ini"
+    cp /opt/obs-config-seed/service.json "$PROFILE/service.json"
 fi
+
+# ---- fixed video and encoder settings, enforced on every start ----------
+# Canvas, frame rate, encoder and bitrates are not meant to be tuned in the
+# OBS UI: a wrong encoder silently overloads the CPU and the stream buffers
+# for every viewer. They come from the seed (written by install.sh) and are
+# put back on every start, whatever was changed in OBS since.
+seed() { sed -n "s/^$1=//p" "$SEED" | head -1; }
+
+# set_ini FILE SECTION KEY VALUE - replace or add one key, keep the rest.
+set_ini() {
+    awk -v sec="[$2]" -v k="$3" -v v="$4" '
+        /^\[.*\]$/ { if (in_sec && !done) { print k "=" v; done = 1 }
+                     in_sec = ($0 == sec); print; next }
+        in_sec && index($0, k "=") == 1 { if (!done) { print k "=" v; done = 1 }; next }
+        { print }
+        END { if (!done) { if (!in_sec) print sec; print k "=" v } }
+    ' "$1" > "$1.tmp" && mv "$1.tmp" "$1"
+}
+
+CX=$(seed BaseCX); CY=$(seed BaseCY); FPS=$(seed FPSCommon)
+VBITRATE=$(seed VBitrate); ABITRATE=$(seed ABitrate)
+VBITRATE=${VBITRATE:-6000}; ABITRATE=${ABITRATE:-160}
+
+# Hardware encoding when the iGPU is passed in (docker-compose.igpu.yml) and
+# its VA driver can encode H.264 with the full EncSlice path; x264 otherwise.
+# OBS_ENCODER=x264 or vaapi in .env overrides the detection.
+ENCODER="${OBS_ENCODER:-auto}"
+if [ "$ENCODER" = auto ]; then
+    ENCODER=x264
+    if [ -e /dev/dri/renderD128 ] && command -v vainfo >/dev/null \
+        && vainfo --display drm --device /dev/dri/renderD128 2>/dev/null \
+           | grep -qE 'VAProfileH264(High|Main)[[:space:]]*:[[:space:]]*VAEntrypointEncSlice$'; then
+        ENCODER=vaapi
+    fi
+fi
+
+B="$PROFILE/basic.ini"
+for kv in "BaseCX=$CX" "BaseCY=$CY" "OutputCX=$CX" "OutputCY=$CY" "FPSType=0" "FPSCommon=$FPS"; do
+    set_ini "$B" Video "${kv%%=*}" "${kv#*=}"
+done
+set_ini "$B" Output Mode Advanced
+set_ini "$B" AdvOut TrackIndex 1
+set_ini "$B" AdvOut Rescale false
+set_ini "$B" AdvOut ApplyServiceSettings false
+set_ini "$B" AdvOut AudioEncoder ffmpeg_aac
+set_ini "$B" AdvOut Track1Bitrate "$ABITRATE"
+
+# keyint_sec 2: Twitch never flips a stream to live with longer keyframe
+# spacing, and rtmp_custom (see profile-basic.ini) does not enforce it.
+if [ "$ENCODER" = vaapi ]; then
+    # ffmpeg_vaapi, not ffmpeg_vaapi_tex: compositing runs in software GL,
+    # so there is no GPU texture to hand over - frames are uploaded instead.
+    set_ini "$B" AdvOut Encoder ffmpeg_vaapi
+    printf '{"vaapi_device": "/dev/dri/renderD128", "profile": 100, "level": 40, "rate_control": "CBR", "bitrate": %s, "maxrate": 0, "bf": 0, "keyint_sec": 2}\n' \
+        "$VBITRATE" > "$PROFILE/streamEncoder.json"
+else
+    set_ini "$B" AdvOut Encoder obs_x264
+    printf '{"rate_control": "CBR", "bitrate": %s, "preset": "veryfast", "profile": "high", "tune": "", "x264opts": "", "keyint_sec": 2}\n' \
+        "$VBITRATE" > "$PROFILE/streamEncoder.json"
+fi
+echo "obs: ${CX}x${CY}@${FPS}, $ENCODER at ${VBITRATE} kbps, audio ${ABITRATE} kbps (fixed, set on every start)"
 
 # OBS 31 split its config: global.ini holds only the migration marker (without
 # it, OBS shows a blocking "unable to migrate" dialog on startup); user prefs

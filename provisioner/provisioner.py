@@ -76,6 +76,7 @@ def render(tenants):
                 "OBS_WS_PASSWORD": "${OBS_WS_PASSWORD}",
                 "ENABLE_SUNSHINE": "0",
                 "OBS_PREVIEW": "${OBS_PREVIEW:-0}",
+                "OBS_ENCODER": "${OBS_ENCODER:-auto}",
             },
             "volumes": [f"obs_config_{tid}:/config", f"./data/tenants/{tid}/media:/media"],
             "depends_on": ["ingest"],
