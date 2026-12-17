@@ -65,6 +65,7 @@ SOURCE_INGEST = "Ingest"
 SOURCE_BRB_MEDIA = "BRB Media"
 SOURCE_BRB_IMAGE = "BRB Image"
 SOURCE_BRB_PLAYER = "BRB Player"
+SCENE_TESTBILD = "Testbild"   # created and kept by the watchdog
 
 TWITCH_HOST, TWITCH_APP = "live.twitch.tv", "app"
 
@@ -258,7 +259,7 @@ def load_config(t):
     p = raw.get("brb_player") if isinstance(raw.get("brb_player"), dict) else {}
     words = lambda v: [w for w in (v or []) if isinstance(w, str)][:30]
     live = [s for s in raw.get("live_scenes") or [] if isinstance(s, str) and s
-            and s not in (SCENE_BRB, SCENE_LIVE)]
+            and s not in (SCENE_BRB, SCENE_LIVE, SCENE_TESTBILD)]
     try:
         volume = max(0, min(100, int(p.get("volume", 60))))
     except (TypeError, ValueError):

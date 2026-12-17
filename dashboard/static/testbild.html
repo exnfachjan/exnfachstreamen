@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Testbild</title>
+<style>
+  html,body{margin:0;height:100%;background:#000;overflow:hidden}
+  canvas{display:block;width:100vw;height:100vh;object-fit:contain}
+  body.idle{cursor:none}
+  #help{position:fixed;left:16px;bottom:16px;padding:12px 16px;background:rgba(0,0,0,.8);
+        color:#ddd;font:14px/1.5 Consolas,monospace;border:1px solid #444;border-radius:6px;transition:opacity .4s}
+  #help b{color:#fff}
+  body.idle #help{opacity:0}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="help" style="display:none">
+  <b>1</b> Bewegung Auto &nbsp; <b>2</b> Langsam &nbsp; <b>3</b> Schnell &nbsp; <b>4</b> Standbild<br>
+  <b>T</b> Ton: Sync-Beep / 1 kHz Dauerton / Aus &nbsp; <b>+ / −</b> Lautstärke<br>
+  <b>N</b> Rauschen an/aus &nbsp; <b>F</b> Vollbild &nbsp; <b>H</b> Hilfe ausblenden
+</div>
+<script>
+const W = 1920, H = 1080, C = 60, COLS = 32, ROWS = 18;
+const CX = 960, CY = 540, R = 450, X0 = 540, XW = 840;
+const FONT = 'Consolas, "Courier New", monospace';
+
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+cv.width = W; cv.height = H;
+
+/* ---------- static background ---------- */
+const bg = document.createElement('canvas'); bg.width = W; bg.height = H;
+(function drawStatic(g) {
+  g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
+  // checker border
+  g.fillStyle = '#fff';
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+    const border = r === 0 || r === ROWS - 1 || c === 0 || c === COLS - 1;
+    if (border && (r + c) % 2 === 0) g.fillRect(c * C, r * C, C, C);
+  }
+  // grid lines
+  g.fillStyle = '#fff';
+  for (let c = 0; c <= COLS; c++) g.fillRect(c * C - 1, 0, 2, H);
+  for (let r = 0; r <= ROWS; r++) g.fillRect(0, r * C - 1, W, 2);
+
+  g.save();
+  g.beginPath(); g.arc(CX, CY, R, 0, Math.PI * 2); g.clip();
+  // label band
+  g.fillStyle = '#fff'; g.fillRect(X0, 190, XW, 90);
+  // colour bars
+  const bars = ['#fff', '#ff0', '#0ff', '#0f0', '#f0f', '#f00', '#00f', '#000'];
+  const bw = XW / bars.length;
+  bars.forEach((col, i) => { g.fillStyle = col; g.fillRect(X0 + i * bw, 380, bw + 1, 140); });
+  // frequency gratings (coarse → fine)
+  g.fillStyle = '#000'; g.fillRect(X0, 580, XW, 100);
+  const widths = [10, 6, 4, 3, 2, 1], sw = XW / widths.length;
+  g.fillStyle = '#fff';
+  widths.forEach((w, i) => {
+    const sx = X0 + i * sw;
+    for (let x = 0; x < sw; x += w * 2) g.fillRect(sx + x, 580, Math.min(w, sw - x), 100);
+  });
+  // grey steps
+  for (let i = 0; i < 8; i++) {
+    const v = Math.round(255 - i * 255 / 7);
+    g.fillStyle = `rgb(${v},${v},${v})`;
+    g.fillRect(X0 + i * bw, 680, bw + 1, 60);
+  }
+  g.restore();
+})(bg.getContext('2d'));
+
+/* ---------- settings from URL ----------
+   ?motion=auto|slow|fast|still|0-100   Bewegung (Zahl = feste Geschwindigkeit in %)
+   ?period=40                           Dauer eines Auto-Zyklus in Sekunden
+   ?audio=beep|tone|off                 Ton
+   ?volume=0-100                        Lautstärke
+   ?noise=1|0                           Rauschfelder
+   ?help=1                              Tastenhilfe bei Mausbewegung einblenden
+*/
+// accepts ?a=b as well as #a=b
+const P = new URLSearchParams(location.search + '&' + location.hash.slice(1));
+const MODES = ['AUTO', 'LANGSAM', 'SCHNELL', 'STANDBILD', 'FEST'];
+let mode = 0, fixedSpeed = 0.5, speed = 0.3, noiseOn = P.get('noise') !== '0';
+const period = Math.max(2, parseFloat(P.get('period')) || 40);
+const showHelp = P.get('help') === '1';
+{
+  const m = (P.get('motion') || 'auto').toLowerCase();
+  const idx = { auto: 0, slow: 1, fast: 2, still: 3 }[m];
+  if (idx !== undefined) mode = idx;
+  else if (!isNaN(parseFloat(m))) { mode = 4; fixedSpeed = Math.min(100, Math.max(0, parseFloat(m))) / 100; }
+}
+let ball = { x: 400, y: 300, dx: 0.8, dy: 0.6, a: 0 };
+let stripOff = 0;
+let last = performance.now(), fps = 0, fpsAcc = 0, fpsN = 0;
+const t0 = performance.now();
+
+// noise patches (positions like the corner gratings of classic cards)
+const noise = document.createElement('canvas'); noise.width = 60; noise.height = 60;
+const nctx = noise.getContext('2d'), nimg = nctx.createImageData(60, 60);
+const patches = [[2, 2], [COLS - 4, 2], [2, ROWS - 4], [COLS - 4, ROWS - 4]];
+function refreshNoise() {
+  const d = nimg.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const v = Math.random() * 256 | 0;
+    d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255;
+  }
+  nctx.putImageData(nimg, 0, 0);
+}
+refreshNoise();
+
+const pad = (n, l = 2) => String(n).padStart(l, '0');
+
+function targetSpeed(t) {
+  switch (mode) {
+    case 0: // slow ↔ fast and back over 40 s
+      return 0.5 - 0.5 * Math.cos(2 * Math.PI * t / period);
+    case 1: return 0.12;
+    case 2: return 1;
+    case 4: return fixedSpeed;
+    default: return 0;
+  }
+}
+
+/* ---------- render loop ---------- */
+function frame(now) {
+  const dt = Math.min((now - last) / 1000, 0.1); last = now;
+  fpsAcc += dt; fpsN++;
+  if (fpsAcc >= 0.5) { fps = Math.round(fpsN / fpsAcc); fpsAcc = 0; fpsN = 0; }
+
+  const t = (now - t0) / 1000;
+  speed += (targetSpeed(t) - speed) * Math.min(1, dt * 3);
+
+  const d = new Date(), ms = d.getMilliseconds();
+
+  ctx.drawImage(bg, 0, 0);
+
+  // noise patches – refresh rate follows speed (more motion = more bits)
+  if (noiseOn) {
+    if (speed > 0.01 && Math.random() < 0.15 + speed) refreshNoise();
+    ctx.imageSmoothingEnabled = false;
+    patches.forEach(([c, r]) => ctx.drawImage(noise, c * C + 1, r * C + 1, C * 2 - 2, C * 2 - 2));
+  }
+
+  ctx.save();
+  ctx.beginPath(); ctx.arc(CX, CY, R, 0, Math.PI * 2); ctx.clip();
+
+  // label band: date
+  ctx.fillStyle = '#000'; ctx.font = `bold 34px ${FONT}`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  const date = d.toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' });
+  ctx.fillText(`TESTBILD  ${date}`, CX, 237);
+
+  // clock band
+  ctx.fillStyle = '#000'; ctx.fillRect(X0, 280, XW, 100);
+  ctx.fillStyle = '#fff'; ctx.font = `bold 84px ${FONT}`;
+  ctx.textAlign = 'right';
+  ctx.fillText(`${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`, CX + 120, 333);
+  ctx.textAlign = 'left'; ctx.font = `bold 48px ${FONT}`; ctx.fillStyle = '#aaa';
+  ctx.fillText(`.${pad(ms, 3)}`, CX + 126, 345);
+
+  // A/V sync band: 10 boxes = tenths of a second, box 0 flashes with beep
+  ctx.fillStyle = '#000'; ctx.fillRect(X0, 520, XW, 60);
+  const bw = XW / 10, tenth = Math.floor(ms / 100);
+  for (let i = 0; i < 10; i++) {
+    ctx.fillStyle = i === tenth ? (i === 0 ? '#fff' : '#888') : '#1a1a1a';
+    ctx.fillRect(X0 + i * bw + 4, 526, bw - 8, 48);
+  }
+
+  // motion strip: scrolling stripes + sweeping block
+  stripOff = (stripOff + speed * 1600 * dt) % 80;
+  ctx.fillStyle = '#000'; ctx.fillRect(X0, 740, XW, 90);
+  ctx.fillStyle = '#fff';
+  for (let x = -80 + stripOff; x < XW; x += 80) {
+    ctx.beginPath();
+    ctx.moveTo(X0 + x, 830); ctx.lineTo(X0 + x + 30, 740);
+    ctx.lineTo(X0 + x + 60, 740); ctx.lineTo(X0 + x + 30, 830); ctx.fill();
+  }
+
+  // status band
+  ctx.fillStyle = '#fff'; ctx.fillRect(X0, 830, XW, 80);
+  ctx.fillStyle = '#000'; ctx.textAlign = 'center';
+  ctx.font = `bold 24px ${FONT}`;
+  const pct = Math.round(speed * 100);
+  ctx.fillText(`BEWEGUNG ${MODES[mode]} ${pad(pct, 3)}%`, CX, 852);
+  // speed bar
+  ctx.fillStyle = '#ccc'; ctx.fillRect(CX - 150, 870, 300, 10);
+  ctx.fillStyle = '#d00'; ctx.fillRect(CX - 150, 870, 300 * speed, 10);
+  ctx.font = `bold 18px ${FONT}`; ctx.fillStyle = '#000';
+  ctx.fillText(`${fps} FPS  ·  TON ${audioLabel()}`, CX, 896);
+  ctx.restore();
+
+  // circle outline
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(CX, CY, R, 0, Math.PI * 2); ctx.stroke();
+
+  // bouncing ball over whole frame
+  const v = speed * 2200, br = 55;
+  ball.x += ball.dx * v * dt; ball.y += ball.dy * v * dt;
+  if (ball.x < br) { ball.x = br; ball.dx = Math.abs(ball.dx); }
+  if (ball.x > W - br) { ball.x = W - br; ball.dx = -Math.abs(ball.dx); }
+  if (ball.y < br) { ball.y = br; ball.dy = Math.abs(ball.dy); }
+  if (ball.y > H - br) { ball.y = H - br; ball.dy = -Math.abs(ball.dy); }
+  ball.a += speed * 10 * dt;
+  ctx.save(); ctx.translate(ball.x, ball.y); ctx.rotate(ball.a);
+  ctx.fillStyle = '#ff0'; ctx.beginPath(); ctx.arc(0, 0, br, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#e00';
+  for (let i = 0; i < 4; i++) {
+    ctx.beginPath(); ctx.moveTo(0, 0);
+    ctx.arc(0, 0, br, i * Math.PI / 2, i * Math.PI / 2 + Math.PI / 4); ctx.fill();
+  }
+  ctx.strokeStyle = '#000'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(0, 0, br, 0, Math.PI * 2); ctx.stroke();
+  ctx.restore();
+
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+/* ---------- audio ---------- */
+let actx = null, master = null, toneOsc = null;
+let audioMode = { beep: 0, tone: 1, off: 2 }[(P.get('audio') || 'beep').toLowerCase()] ?? 0;
+let volume = P.has('volume') ? Math.min(100, Math.max(0, parseFloat(P.get('volume')) || 0)) / 100 : 0.25;
+let nextBeepAt = 0;
+function audioLabel() {
+  if (audioMode === 2) return 'AUS';
+  if (!actx || actx.state !== 'running') return 'VOM BROWSER BLOCKIERT';
+  return ['SYNC-BEEP', '1 kHz'][audioMode];
+}
+function initAudio() {
+  if (!actx) {
+    actx = new (window.AudioContext || window.webkitAudioContext)();
+    master = actx.createGain(); master.gain.value = volume; master.connect(actx.destination);
+    applyAudioMode();
+    setInterval(scheduler, 25);
+  }
+  if (actx.state !== 'running') actx.resume().catch(() => {});
+}
+// start right away: works in OBS. Browsers may block sound without a user gesture,
+// so retry silently every second and on any interaction – the picture never waits.
+initAudio();
+setInterval(initAudio, 1000);
+function applyAudioMode() {
+  if (toneOsc) { toneOsc.stop(); toneOsc = null; }
+  if (audioMode === 1) {
+    toneOsc = actx.createOscillator(); toneOsc.frequency.value = 1000;
+    const g = actx.createGain(); g.gain.value = 0.5;
+    toneOsc.connect(g).connect(master); toneOsc.start();
+  }
+}
+// beep exactly on each full second (wall clock), 2 kHz on the full minute
+function scheduler() {
+  if (audioMode !== 0) return;
+  const now = Date.now(), next = Math.ceil(now / 1000) * 1000;
+  if (next === nextBeepAt) return;
+  const delay = (next - now) / 1000;
+  if (delay > 0.15) return;
+  nextBeepAt = next;
+  const lat = (actx.baseLatency || 0) + (actx.outputLatency || 0);
+  const t = Math.max(actx.currentTime, actx.currentTime + delay - lat);
+  const osc = actx.createOscillator(), g = actx.createGain();
+  osc.frequency.value = (next % 60000 === 0) ? 2000 : 1000;
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(0.7, t + 0.003);
+  g.gain.setValueAtTime(0.7, t + 0.097);
+  g.gain.linearRampToValueAtTime(0, t + 0.1);
+  osc.connect(g).connect(master);
+  osc.start(t); osc.stop(t + 0.11);
+}
+
+/* ---------- input ---------- */
+const help = document.getElementById('help');
+let idleT;
+// help starts hidden (clean for OBS) and only appears on mouse/keyboard activity
+document.body.classList.add('idle');
+if (showHelp) help.style.display = '';
+function wake() {
+  document.body.classList.remove('idle');
+  clearTimeout(idleT);
+  idleT = setTimeout(() => document.body.classList.add('idle'), 4000);
+}
+addEventListener('mousemove', wake);
+addEventListener('click', () => { initAudio(); wake(); });
+addEventListener('dblclick', toggleFs);
+function toggleFs() {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else document.documentElement.requestFullscreen();
+}
+addEventListener('keydown', e => {
+  initAudio(); wake();
+  const k = e.key.toLowerCase();
+  if ('1234'.includes(k) && k.length === 1) mode = +k - 1;
+  else if (k === 't') { audioMode = (audioMode + 1) % 3; applyAudioMode(); }
+  else if (k === 'n') noiseOn = !noiseOn;
+  else if (k === 'f') toggleFs();
+  else if (k === 'h') help.style.display = help.style.display === 'none' ? '' : 'none';
+  else if (k === '+' || k === '=') { volume = Math.min(1, volume * 1.25); master.gain.value = volume; }
+  else if (k === '-') { volume = Math.max(0.01, volume / 1.25); master.gain.value = volume; }
+});
+</script>
+</body>
+</html>

@@ -81,6 +81,14 @@ INGEST = "Ingest"
 BRB_MEDIA = "BRB Media"
 BRB_IMAGE = "BRB Image"
 OBS_DEFAULT_SCENE, STARTSCREEN = "Scene", "Startscreen"
+# A fixed test scene: a moving test card with clock, A/V-sync beep and
+# gratings, to check the whole chain to Twitch without a phone. Scenes and
+# inputs share one namespace in OBS, hence the different source name.
+TESTBILD, TESTBILD_SOURCE = "Testbild", "Testbild Browser"
+TESTBILD_URL = os.environ.get("TESTBILD_URL", "http://dashboard:8000/testbild")
+# How often the watchdog checks that the test scene still exists. It cannot
+# be protected from deletion in OBS, so it is put back instead.
+ENSURE_EVERY = env_float("ENSURE_EVERY_SEC", 10.0)
 
 
 # ------------------------------------------------------------------ state ---
@@ -154,7 +162,8 @@ def read_config():
         enabled = cfg.get("failover_enabled") is not False
     except (OSError, ValueError):
         pass
-    scenes = [s for s in scenes if s != BRB]   # BRB as "live" would never end
+    # BRB as "live" would never end; the test card is never on air by itself.
+    scenes = [s for s in scenes if s not in (BRB, TESTBILD)]
     if LIVE not in scenes:
         scenes.insert(0, LIVE)
     return scenes, enabled
@@ -211,6 +220,39 @@ def wire_ingest(cl, scene):
     log.info("wired %s into %s", INGEST, scene)
 
 
+def ensure_testbild(cl):
+    """Create the test scene and its browser source if either is missing.
+
+    Called on connect and then every ENSURE_EVERY seconds, so deleting the
+    scene or the source in OBS only lasts until the next check. Settings are
+    only written on creation: a size or URL tweaked in OBS stays.
+    """
+    scenes = {s["sceneName"] for s in cl.call("GetSceneList")["scenes"]}
+    if TESTBILD not in scenes:
+        cl.call("CreateScene", sceneName=TESTBILD)
+        log.info("created scene %s", TESTBILD)
+    inputs = {i["inputName"] for i in cl.call("GetInputList")["inputs"]}
+    if TESTBILD_SOURCE not in inputs:
+        v = cl.call("GetVideoSettings")
+        fps = round(v["fpsNumerator"] / max(1, v["fpsDenominator"]))
+        cl.call("CreateInput", sceneName=TESTBILD, inputName=TESTBILD_SOURCE,
+                inputKind="browser_source", sceneItemEnabled=True, inputSettings={
+                    "url": TESTBILD_URL, "width": v["baseWidth"], "height": v["baseHeight"],
+                    "fps_custom": True, "fps": fps,
+                    # Sound into the OBS mix, so the sync beep reaches the stream.
+                    "reroute_audio": True,
+                    # Nothing rendered while the scene is not shown.
+                    "shutdown": True, "restart_when_active": True,
+                })
+        fit(cl, TESTBILD, TESTBILD_SOURCE)
+        log.info("created %s -> %s", TESTBILD_SOURCE, TESTBILD_URL)
+    elif not has_item(cl, TESTBILD, TESTBILD_SOURCE):
+        cl.call("CreateSceneItem", sceneName=TESTBILD, sourceName=TESTBILD_SOURCE,
+                sceneItemEnabled=True)
+        fit(cl, TESTBILD, TESTBILD_SOURCE)
+        log.info("put %s back into %s", TESTBILD_SOURCE, TESTBILD)
+
+
 def bootstrap(cl, live_scenes):
     scenes = {s["sceneName"] for s in cl.call("GetSceneList")["scenes"]}
 
@@ -256,6 +298,11 @@ def bootstrap(cl, live_scenes):
     for name in live_scenes:
         wire_ingest(cl, name)
 
+    try:
+        ensure_testbild(cl)
+    except OBSError as e:   # browser_source needs CEF (amd64 builds only)
+        log.warning("could not create %s (%s)", TESTBILD, e)
+
     current = cl.call("GetCurrentProgramScene")["currentProgramSceneName"]
     if current not in (*live_scenes, BRB):
         # Only right after a fresh start: a manual scene chosen later is respected.
@@ -278,6 +325,7 @@ class Failover:
         self.down_since = self.up_since = None
         self.live_since = time.monotonic()
         self.need_up = UP_AFTER
+        self.ensured_at = time.monotonic()
 
     def reset_timers(self):
         self.down_since = self.up_since = None
@@ -306,6 +354,12 @@ class Failover:
 
     def tick(self, healthy, now):
         self.reload_config()
+        if now - self.ensured_at >= ENSURE_EVERY:
+            self.ensured_at = now
+            try:
+                ensure_testbild(self.cl)
+            except OBSError as e:
+                log.warning("could not restore %s (%s)", TESTBILD, e)
         scene = self.cl.call("GetCurrentProgramScene")["currentProgramSceneName"]
         status.set(scene=scene, last_live_scene=self.return_to)
 

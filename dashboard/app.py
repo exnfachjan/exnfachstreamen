@@ -337,6 +337,8 @@ def add_live_scene(tid: str, body: Name, request: Request):
         bad("scene name: 1-64 characters, no control characters")
     if name == stack.SCENE_BRB:
         bad("BRB is the failsafe screen and cannot also be live")
+    if name == stack.SCENE_TESTBILD:
+        bad("Testbild is the test card and cannot be a live scene")
     if name in stack.load_config(t)["live_scenes"]:
         bad(f"{name} is already a live scene", 409)
 
@@ -585,6 +587,12 @@ async def player_log(tid: str, request: Request):
     t = _tenant_or_404(tid)
     clips.log_event(t.id, (await request.body()).decode("utf-8", "replace")[:300])
     return {"ok": True}
+
+
+@app.get("/testbild")
+def testbild():
+    """The test card for the watchdog's fixed Testbild scene (all streamers)."""
+    return FileResponse(STATIC / "testbild.html")
 
 
 @app.get("/brb/{tid}/clips/{name}")
