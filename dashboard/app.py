@@ -35,6 +35,19 @@ from obsws import OBSError
 
 app = FastAPI(title="exnfachstreamen", docs_url=None, redoc_url=None, openapi_url=None)
 
+
+@app.middleware("http")
+async def no_stale_pages(request: Request, call_next):
+    """Panel files must never come from a cache after an update: a new
+    index.html with an old app.js silently breaks new views. no-cache still
+    lets the browser keep its copy, it just asks first (a cheap 304 via
+    ETag); Cloudflare does not cache what is marked no-cache at all."""
+    response = await call_next(request)
+    path = request.url.path
+    if path == "/" or path == "/login" or path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
 MAX_BRB_BYTES = 512 * 1024 * 1024   # a full disk stops sls, nginx and OBS
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}
 VIDEO_EXTS = {".mp4", ".mkv", ".mov", ".webm", ".ts", ".flv"}
