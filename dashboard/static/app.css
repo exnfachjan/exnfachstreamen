@@ -300,6 +300,7 @@ code.copy.done { color: var(--live); }
 .livelog { position: sticky; top: 32px; display: flex; flex-direction: column;
            height: calc(100vh - 64px); min-height: 360px; padding: 20px 0 0; }
 .log-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 0 20px; }
+.log-tools { display: flex; gap: 4px; flex: none; }
 .log-head .sub { color: var(--text-2); font-size: 13px; line-height: 20px; }
 .log-stats { display: grid; gap: 4px; padding: 12px 20px 0; font: 400 12px/18px var(--mono); }
 .log-stats:empty { display: none; }

@@ -136,7 +136,10 @@
       <aside class="card livelog" data-need="operator" aria-label="Live log">
         <div class="log-head">
           <div><h2>Live log</h2><div class="sub">OBS, Auto-BRB, the Twitch relay and the camera, as it happens</div></div>
-          <button class="btn-sm btn-quiet" id="log-clear">Clear</button>
+          <div class="log-tools">
+            <button class="btn-sm btn-quiet" id="log-copy" title="Copy every line shown, ready to paste into a message">Copy</button>
+            <button class="btn-sm btn-quiet" id="log-clear">Clear</button>
+          </div>
         </div>
         <div class="log-stats" id="log-stats"></div>
         <div class="log-body" id="log-body" role="log" aria-live="off"></div>

@@ -226,6 +226,15 @@ async function pollLog() {
     }));
   } catch { /* the next poll tries again */ } finally { S.logBusy = false; }
 }
+$('log-copy').onclick = () => {
+  // Plain text, one line per entry; secrets are already redacted server-side.
+  const stats = [...$('log-stats').children].map(n => `# ${n.textContent}`);
+  const lines = [...$('log-body').querySelectorAll('.log-line')].map(n =>
+    [...n.children].map(c => c.textContent).join('  '));
+  if (!lines.length) return toast('Nothing to copy yet', true);
+  copyText([...stats, ...lines].join('\n')).then(ok => ok
+    ? toast(`${lines.length} lines copied`) : toast('Could not copy, select the text by hand', true));
+};
 $('log-clear').onclick = () => $('log-body').replaceChildren(el('div', { class: 'empty', text: 'Cleared. New lines appear here' }));
 
 async function pollStatus() {
