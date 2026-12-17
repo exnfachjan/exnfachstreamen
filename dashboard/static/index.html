@@ -1,893 +1,330 @@
 <!DOCTYPE html>
+<!-- Copyright (c) 2026 exnfachjan. Apache-2.0 with the Commons Clause, see LICENSE. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>exnfachstreamen - Dashboard</title>
-<style>
-  /* Control-room styling: this panel is read mid-stream, often on a phone,
-     often outdoors. Everything here follows from that - state is legible at
-     arm's length, the numbers that decide "is it working" sit together at the
-     top, and touch targets are thumb-sized rather than mouse-sized.
-
-     Surfaces carry the structure, not outlines. Boxing every group in a 1px
-     stroke gives equal visual weight to a stream's state and to a file-upload
-     row, and the grid of rectangles reads as busy long before you have parsed
-     any of it. Depth here comes from fill, spacing and type instead, so the
-     only things drawing a line around themselves are the ones that genuinely
-     need to interrupt you. */
-  :root {
-    --bg: #0b0d12; --surface: #151821; --surface2: #1c202b; --sunken: #10131a;
-    --line: rgba(255,255,255,.06);
-    --text: #eceef3; --muted: #8d95a6;
-    --green: #22d17c; --red: #f2503f; --amber: #f5c518;
-    /* Violet accent: the status colours carry the information that matters,
-       so the brand colour deliberately sits far from green, red and amber in
-       hue and never doubles as a state. */
-    --accent: #9b6cff; --accent-ink: #14101f;
-  }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0; background: var(--bg); color: var(--text);
-    font: 15px/1.5 -apple-system, "Segoe UI", Roboto, sans-serif;
-    -webkit-text-size-adjust: 100%;
-  }
-  /* Metrics change every second. Proportional digits jitter as they do, which
-     reads as instability in a panel whose whole job is showing stability. */
-  .num { font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }
-
-  nav {
-    position: sticky; top: 0; z-index: 10;
-    display: flex; align-items: center; justify-content: space-between;
-    gap: 12px; background: rgba(11,13,18,.82); backdrop-filter: blur(14px);
-    padding: 14px 18px;
-  }
-  nav .brand { font-weight: 750; font-size: 17px; letter-spacing: -.01em; }
-  nav .brand b { color: var(--accent); font-weight: 750; }
-  nav .links { display: flex; gap: 8px; }
-  nav .links a {
-    text-decoration: none; font-size: 13px; font-weight: 650;
-    padding: 9px 15px; border-radius: 10px;
-    color: var(--muted); background: transparent;
-  }
-  nav .links a:hover { background: var(--surface); color: var(--text); }
-  nav .links a.primary {
-    background: var(--accent); color: var(--accent-ink);
-  }
-
-  .wrap { max-width: 1080px; margin: 0 auto; padding: 14px 14px 48px; }
-  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-  .span2 { grid-column: 1 / -1; }
-  @media (max-width: 780px) { .grid { grid-template-columns: 1fr; } }
-
-  .card {
-    background: var(--surface); border-radius: 18px; padding: 20px;
-    /* Grid items floor at min-content unless told otherwise, and the connect
-       card's min-content is a 70-character SRT URL set in nowrap. Without
-       this the single column stretches to fit that string, every other card
-       is dragged out to the same width, and the whole layout hangs off the
-       right edge of a phone - with the media queries below firing correctly
-       the entire time, which is what makes it look like they do nothing.
-       The URLs scroll inside their own code boxes instead (.kv code). */
-    min-width: 0;
-  }
-  .card h2 {
-    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-    font-size: 12px; text-transform: uppercase; letter-spacing: .09em;
-    color: var(--muted); margin: 0 0 16px; font-weight: 700;
-  }
-
-  /* ---- Hero: the one thing you look at while walking ---- */
-  #hero { border-radius: 20px; padding: 22px; background: var(--surface); }
-  /* The state indicator is a wash across the surface rather than a bar or a
-     frame: readable peripherally, and it cannot be mistaken for a container
-     edge the way a coloured border can. */
-  #hero.live { background:
-    radial-gradient(120% 160% at 0% 0%, rgba(34,209,124,.16), transparent 58%),
-    var(--surface); }
-  #hero.warn { background:
-    radial-gradient(120% 160% at 0% 0%, rgba(245,197,24,.17), transparent 58%),
-    var(--surface); }
-  #hero.off { background: var(--surface); }
-
-  .herotop {
-    display: flex; align-items: center; justify-content: space-between;
-    gap: 16px; flex-wrap: wrap;
-  }
-  .state { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
-  .state .word {
-    font-size: 38px; font-weight: 800; letter-spacing: -.025em; line-height: 1.05;
-  }
-  .state .word.on   { color: var(--green); }
-  .state .word.off  { color: var(--muted); }
-  .state .word.warn { color: var(--amber); }
-  .state .clock { font-size: 21px; font-weight: 650; color: var(--muted); }
-
-  /* A display rule on a class can silently beat the hidden attribute, and the
-     failure mode is a button that stays on screen doing the wrong thing. */
-  [hidden] { display: none !important; }
-
-  .bigbtn {
-    min-height: 52px; min-width: 168px; font-size: 16px; font-weight: 700;
-    border-radius: 14px; padding: 0 26px;
-  }
-  .start { background: var(--green); color: #06240f; }
-  .stop  { background: var(--red); color: #2a0703; }
-
-  /* Metric tiles, unboxed: the label/value pairing and the gaps already group
-     them, so four more rectangles would only add noise. A single hairline
-     between columns keeps them from running together. */
-  .metrics {
-    display: grid; grid-template-columns: repeat(4, 1fr);
-    margin-top: 22px; gap: 0;
-  }
-  @media (max-width: 620px) { .metrics { grid-template-columns: repeat(2, 1fr); row-gap: 18px; } }
-  .metric { padding: 0 16px; min-width: 0; box-shadow: inset 1px 0 0 var(--line); }
-  .metric:first-child { padding-left: 0; box-shadow: none; }
-  @media (max-width: 620px) {
-    .metric:nth-child(odd) { padding-left: 0; box-shadow: none; }
-  }
-  .metric .l {
-    font-size: 11px; text-transform: uppercase; letter-spacing: .08em;
-    color: var(--muted); font-weight: 700;
-  }
-  .metric .v {
-    font-size: 22px; font-weight: 700; margin-top: 4px;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
-  .metric .v.dim { color: var(--muted); }
-
-  .badge { padding: 3px 10px; border-radius: 8px; font-size: 12px;
-           font-weight: 700; letter-spacing: 0; text-transform: none; }
-  .badge.on  { background: rgba(34,209,124,.15); color: var(--green); }
-  .badge.off { background: rgba(242,80,63,.15);  color: var(--red); }
-  .badge.brb { background: rgba(245,197,24,.15); color: var(--amber); }
-
-  button {
-    border: 0; border-radius: 11px; padding: 11px 16px; font-weight: 650;
-    font-size: 14px; cursor: pointer; color: var(--accent-ink);
-    background: var(--accent);
-  }
-  button:disabled { opacity: .4; cursor: default; }
-  .btn-sm { padding: 9px 14px; font-size: 13px; min-height: 38px; }
-  .btn-blue { background: var(--accent); color: var(--accent-ink); }
-  .btn-gray { background: var(--surface2); color: var(--text); }
-  .btn-gray:hover:not(:disabled) { background: #232836; }
-  .btn-warn { background: var(--amber); color: #2b2200; }
-  .actions { display: flex; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
-
-  .row { display: flex; align-items: center; justify-content: space-between;
-         gap: 10px; margin-bottom: 8px; flex-wrap: wrap; }
-  .muted { color: var(--muted); font-size: 13px; }
-  /* Inputs read as inputs by being recessed into the surface rather than
-     ringed by a stroke - the same trick the rest of the layout uses. */
-  input[type=text], input[type=password] {
-    flex: 1; min-width: 0; background: var(--sunken); color: var(--text);
-    border: 0; border-radius: 11px; padding: 12px 14px; font-size: 15px;
-  }
-  /* The selectors above are type-specific and a file input is neither, so it
-     kept the UA widget - including a UA intrinsic width that ignores the
-     column it sits in. */
-  input[type=file] {
-    flex: 1; min-width: 0; max-width: 100%;
-    background: var(--sunken); color: var(--muted);
-    border: 0; border-radius: 11px; padding: 10px 12px; font-size: 13px;
-  }
-  input[type=file]::file-selector-button {
-    border: 0; border-radius: 8px; padding: 8px 12px; margin-right: 10px;
-    font: inherit; font-weight: 650; cursor: pointer;
-    background: var(--surface2); color: var(--text);
-  }
-  select {
-    background: var(--sunken); color: var(--text); border: 0;
-    border-radius: 11px; padding: 12px 14px; font-size: 15px; flex: 1 1 auto;
-  }
-  input[type=range] { accent-color: var(--accent); }
-  input[type=checkbox] { accent-color: var(--accent); vertical-align: middle; }
-  input::placeholder { color: var(--muted); }
-  input:focus { outline: 2px solid var(--accent); outline-offset: 0; }
-
-  .kv { display: flex; justify-content: space-between; align-items: center;
-        gap: 10px; padding: 10px 0; box-shadow: inset 0 -1px 0 var(--line);
-        font-size: 13px; }
-  .kv:last-child { box-shadow: none; }
-  .kv .l { color: var(--muted); flex: none; }
-  .kv code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap;
-             background: var(--sunken); border-radius: 9px; padding: 9px 11px; }
-  .kv button { flex: none; }
-  /* Click-to-copy. The cursor and hover are the only affordance these get,
-     so make them unmistakable. */
-  code.copy { cursor: pointer; transition: background .12s, color .12s; }
-  code.copy:hover { background: #191d26; }
-  code.copy.copied { background: rgba(34,209,124,.15); color: var(--green); }
-
-  .channel {
-    display: flex; align-items: center; justify-content: space-between;
-    gap: 10px; background: var(--surface2); border-radius: 12px;
-    padding: 12px 14px; margin-bottom: 8px;
-  }
-  /* Remove is the point of the row; a long channel label truncates instead of
-     shouldering the button out of the card. */
-  .channel span { min-width: 0; overflow: hidden;
-                  text-overflow: ellipsis; white-space: nowrap; }
-  .channel button { flex: none; }
-
-  /* Scenes as a wrapping chip row rather than stacked full-width buttons:
-     with several live layouts the old list pushed everything else off screen. */
-  .scenes { display: flex; flex-wrap: wrap; gap: 8px; }
-  .scenebtn {
-    flex: 1 1 auto; min-height: 46px; padding: 11px 16px;
-    background: var(--surface2); color: var(--text); font-weight: 650;
-  }
-  .scenebtn:hover { background: #232836; }
-  .scenebtn.active, .scenebtn.active:hover {
-    background: var(--green); color: #06240f;
-  }
-  /* A live scene takes part in BRB failover; anything else is a manual scene
-     the watchdog deliberately keeps its hands off. Worth seeing at a glance
-     while live. */
-  .scenebtn.live::before {
-    content: '\25CF'; color: var(--green); margin-right: 8px; font-size: 10px;
-    vertical-align: middle;
-  }
-  .scenebtn.active.live::before { color: #06240f; }
-  .livescene {
-    display: flex; align-items: center; justify-content: space-between;
-    gap: 8px; font-size: 13px; padding: 9px 0;
-    box-shadow: inset 0 -1px 0 var(--line);
-  }
-  .livescene:last-of-type { box-shadow: none; }
-  /* The one thing that still gets an outline. Paused failover is a foot-gun
-     with a delay: nothing looks wrong until the connection drops mid-stream
-     and viewers watch it happen. It is supposed to interrupt. */
-  #failoverwarn {
-    background: rgba(245,197,24,.10); border: 1px solid rgba(245,197,24,.45);
-    color: var(--amber); border-radius: 12px; padding: 12px 14px;
-    font-size: 13px; margin-top: 12px;
-  }
-
-  #chart { width: 100%; height: 150px; display: block; }
-
-  /* ---- Phone ----
-     The rules above already describe the layout this has to hold in one hand,
-     so this block only does what they cannot express: it turns the two-up
-     rows into stacks and gives the controls you reach for while walking a
-     full-width thumb target. */
-  @media (max-width: 620px) {
-    .wrap { padding: 12px 12px 40px; }
-    .card { padding: 16px; }
-    #hero { padding: 18px; }
-    /* Subtitle under the heading instead of squeezed beside it. `order` keeps
-       a trailing control (Show key) up on the title's line, where it reads as
-       belonging to the heading rather than to the first row below it. */
-    .card h2 .muted { order: 1; flex-basis: 100%;
-                      font-weight: 500; letter-spacing: 0; }
-    /* Start/Stop is the one control you may need in a hurry and without
-       looking, so it gets the full width rather than 168px of it. */
-    .herotop .actions { width: 100%; }
-    .bigbtn { flex: 1 1 100%; }
-    /* Paired inputs stack. Side by side at this width they shrink until the
-       placeholder is cut mid-word and neither field can show what you typed
-       - and a Twitch key is exactly the thing you need to see in full. */
-    .row input[type=text], .row input[type=password] { flex-basis: 100%; }
-    #addlivescene, #addchannel, #upload, #brbfile, #psave, #pclipsnow, #prange, #ppick, #pmaxlen, #plenmode { flex: 1 1 100%; }
-  }
-
-  #toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
-           background: var(--surface2); color: var(--text);
-           padding: 12px 20px; border-radius: 12px; display: none; z-index: 20;
-           box-shadow: 0 8px 30px rgba(0,0,0,.5); }
-</style>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#07080d">
+<title>exnfachstreamen</title>
+<link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
-<nav>
-  <span class="brand">exnfach<b>streamen</b></span>
-  <span class="links">
-    <a class="primary" href="/obs/vnc.html?path=obs/websockify&amp;autoconnect=true" target="_blank">Remote OBS</a>
-    <a href="#" id="logout">Sign out</a>
-  </span>
-</nav>
 
-<div class="wrap"><div class="grid">
+<!-- Icon set drawn for this panel: 24px grid, 1.5 stroke, round caps. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-control" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M8.5 15.5a5 5 0 0 1 0-7M15.5 8.5a5 5 0 0 1 0 7M5.6 18.4a9 9 0 0 1 0-12.8M18.4 5.6a9 9 0 0 1 0 12.8"/></symbol>
+  <symbol id="i-outputs" viewBox="0 0 24 24"><path d="M4 12h11M11 7l5 5-5 5M20 5v14"/></symbol>
+  <symbol id="i-brb" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M10 9v6M14 9v6"/></symbol>
+  <symbol id="i-team" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 19a6 6 0 0 1 12 0M16 5.3a3 3 0 0 1 0 5.4M18 19a6 6 0 0 0-2.4-4.8"/></symbol>
+  <symbol id="i-admin" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="6" rx="1.5"/><rect x="4" y="14" width="16" height="6" rx="1.5"/><path d="M8 7h.01M8 17h.01"/></symbol>
+  <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5zM5 19.5A1.5 1.5 0 0 0 6.5 21H19"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="1.5"/></symbol>
+  <symbol id="i-out" viewBox="0 0 24 24"><path d="M14 4h4.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H14M10 8l-4 4 4 4M6 12h10"/></symbol>
+</svg>
 
-  <!-- Hero. Everything needed to answer "is my stream fine" without reading a
-       single label: the state word, how long it has been up, and the four
-       numbers that go wrong first. -->
-  <div class="card span2" id="hero">
-    <div class="herotop">
-      <div class="state">
-        <span class="word off" id="streambadge">OFFLINE</span>
-        <span class="clock num" id="streamtime"></span>
+<div class="shell">
+  <!-- Desktop sidebar -->
+  <aside class="side">
+    <div class="brand"><span class="tally" id="brand-tally"></span><span class="wordmark">exnfach<span>streamen</span></span></div>
+
+    <div data-multi-tenant>
+      <div class="side-label">Streamers</div>
+      <div class="tenants" id="tenant-list"></div>
+    </div>
+
+    <div class="side-label">Stream</div>
+    <nav class="nav" id="nav">
+      <a href="#" data-view="control"><svg class="i"><use href="#i-control"/></svg>Control room</a>
+      <a href="#" data-view="outputs" data-need="operator"><svg class="i"><use href="#i-outputs"/></svg>Encoder &amp; Twitch</a>
+      <a href="#" data-view="brb"><svg class="i"><use href="#i-brb"/></svg>BRB screen</a>
+      <a href="#" data-view="team" data-need="owner" data-mode="multi"><svg class="i"><use href="#i-team"/></svg>Team</a>
+      <a href="#" data-view="admin" data-admin data-mode="multi"><svg class="i"><use href="#i-admin"/></svg>Server</a>
+    </nav>
+
+    <div class="side-foot">
+      <nav class="nav">
+        <a href="#" id="remote-obs" target="_blank" rel="noopener" data-need="operator"><svg class="i"><use href="#i-monitor"/></svg>Remote OBS</a>
+        <a href="#" data-view="account"><svg class="i"><use href="#i-user"/></svg>Account</a>
+        <a href="#" data-view="about"><svg class="i"><use href="#i-book"/></svg>License &amp; open source</a>
+      </nav>
+      <div class="who"><span class="nm" id="who"></span>
+        <button class="btn-quiet btn-icon" id="logout" title="Sign out" aria-label="Sign out"><svg class="i"><use href="#i-out"/></svg></button></div>
+    </div>
+  </aside>
+
+  <!-- Phone top bar -->
+  <header class="top">
+    <span class="tally" id="top-tally"></span><span class="wordmark">exnfach<span>streamen</span></span>
+    <select id="tenant-select" aria-label="Streamer" data-multi-tenant></select>
+  </header>
+
+  <main class="main">
+
+    <!-- ============================== control room -->
+    <section class="view" data-section="control" hidden>
+      <div class="page-head">
+        <div><h1 id="control-title">Control room</h1><div class="sub" id="control-sub">Scenes, failover and the phone's uplink</div></div>
       </div>
-      <div class="actions" style="margin:0">
-        <button class="bigbtn start" id="start">&#9654;&nbsp; Start stream</button>
-        <button class="bigbtn stop" id="stop" hidden>&#9632;&nbsp; Stop stream</button>
+
+      <div class="stack">
+        <div class="card">
+          <div class="onair">
+            <div class="state">
+              <span class="tally lg" id="onair-tally"></span>
+              <div>
+                <div class="word off" id="onair-word">Off air</div>
+                <div class="clock" id="onair-clock">Not streaming</div>
+              </div>
+            </div>
+            <div class="go" data-need="operator">
+              <button class="btn-go btn-lg" id="start"><svg class="i"><use href="#i-play"/></svg>Start stream</button>
+              <button class="btn-stop btn-lg" id="stop" hidden><svg class="i"><use href="#i-stop"/></svg>Stop stream</button>
+            </div>
+          </div>
+          <div class="metrics">
+            <div class="metric"><div class="l">Phone</div><div class="v dim" id="m-ingest">Offline</div></div>
+            <div class="metric"><div class="l">Bitrate</div><div class="v dim" id="m-bitrate">–</div></div>
+            <div class="metric"><div class="l">Bonded links</div><div class="v dim" id="m-links">–</div></div>
+            <div class="metric"><div class="l">Round trip</div><div class="v dim" id="m-rtt">–</div></div>
+            <div class="metric"><div class="l">Dropped frames</div><div class="v dim" id="m-dropped">–</div></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div><h2>Uplink</h2><div class="sub">What reaches the server from the phone, last 2 minutes</div></div>
+            <div class="legend"><span><i></i>Bitrate</span><span><i class="brb"></i>On BRB</span></div>
+          </div>
+          <div class="trace-wrap"><canvas id="trace" aria-label="Bitrate over the last two minutes"></canvas></div>
+          <div class="form-row" style="margin-top:16px" data-need="operator">
+            <button class="btn-sm" id="fix" title="Restarts the SRT source: fresh buffers, picture and sound back in sync. 1-2 s of black; Twitch keeps running.">Fix audio/video sync</button>
+            <button class="btn-sm" id="mute">Mute phone audio</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div><h2>Scenes</h2><div class="sub">Scenes with a lamp are live scenes: BRB failover leaves them and comes back</div></div>
+          </div>
+          <div class="scenes" id="scenes"><div class="empty">Waiting for OBS</div></div>
+
+          <div class="row" style="margin-top:16px; border-top:1px solid var(--line)">
+            <div class="grow"><div>Auto-BRB</div><div class="small muted">Switch to BRB when the phone's signal drops</div></div>
+            <button class="switch" id="failover" role="switch" aria-checked="true" aria-label="Auto-BRB" data-need="operator"></button>
+          </div>
+          <div class="warnbox" id="failover-warn" hidden>Auto-BRB is paused. Scenes stay where you put them, so you can build them. If the connection drops while you are live, viewers see a frozen picture. Turn it back on before you go live.</div>
+        </div>
+
+        <div class="card">
+          <h2>Live scenes</h2>
+          <div class="sub">More on-air layouts, like a second camera or picture-in-picture. Each one gets the phone feed wired in; arrange the rest in OBS</div>
+          <div class="list" id="live-scenes"></div>
+          <div class="form-row" style="margin-top:12px" data-need="operator">
+            <input id="live-scene-name" type="text" placeholder="Scene name, e.g. PiP cam" maxlength="64">
+            <button id="live-scene-add">Add live scene</button>
+          </div>
+        </div>
       </div>
-    </div>
-    <div class="metrics">
-      <div class="metric">
-        <div class="l">Ingest</div>
-        <div class="v"><span class="badge off" id="ingestbadge">Offline</span></div>
+    </section>
+
+    <!-- ============================== encoder and twitch -->
+    <section class="view" data-section="outputs" hidden>
+      <div class="page-head"><div><h1>Encoder &amp; Twitch</h1><div class="sub">Where the phone sends to, and where the stream goes</div></div></div>
+      <div class="stack">
+        <div class="card">
+          <div class="card-head">
+            <div><h2>Connect your encoder</h2><div class="sub">One key for all three protocols. Click a line to copy it, key included</div></div>
+            <button class="btn-sm" id="show-key">Show key</button>
+          </div>
+          <div class="kv"><span class="l">SRTLA</span><code class="copy" id="url-srtla">–</code></div>
+          <div class="kv"><span class="l">SRT</span><code class="copy" id="url-srt">–</code></div>
+          <div class="kv"><span class="l">RTMP</span><code class="copy" id="url-rtmp">–</code></div>
+          <p class="small muted" style="margin:12px 0 0">Apps that want server and key separately (OBS among them): server <code class="mono" id="url-rtmp-server">–</code>, key as above. RTMP needs H.264 and AAC; for HEVC use SRT or SRTLA.</p>
+        </div>
+
+        <div class="card" data-need="owner">
+          <h2>Twitch destinations</h2>
+          <div class="sub">OBS streams once; the server copies it to every channel here, without re-encoding</div>
+          <div class="list" id="channels"></div>
+          <div class="form-row" style="margin-top:12px">
+            <input id="channel-name" type="text" placeholder="Label, e.g. Main channel" maxlength="64">
+            <input id="channel-key" type="password" placeholder="Twitch stream key" autocomplete="off">
+            <button id="channel-add">Add channel</button>
+          </div>
+        </div>
       </div>
-      <div class="metric">
-        <div class="l">Bitrate</div>
-        <div class="v num" id="ingestbitrate">-</div>
+    </section>
+
+    <!-- ============================== BRB -->
+    <section class="view" data-section="brb" hidden>
+      <div class="page-head"><div><h1>BRB screen</h1><div class="sub">What viewers see while the phone is gone</div></div></div>
+      <div class="stack">
+        <div class="card">
+          <h2>BRB media</h2>
+          <div class="sub" id="brb-current">No BRB media yet</div>
+          <div class="form-row" data-need="operator">
+            <input id="brb-file" type="file" accept="video/*,image/*">
+            <button id="brb-upload">Upload</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div><h2>Twitch clips</h2><div class="sub">Optional: your own clips play over the BRB media while you are away</div></div>
+          </div>
+          <fieldset id="player-form" style="border:0;margin:0;padding:0;min-width:0" class="stack">
+            <div class="form-grid">
+              <label class="field">Mode
+                <select id="p-mode"><option value="off">Off, just the BRB media</option><option value="clips">Play my Twitch clips</option></select></label>
+              <label class="field" data-clips>Twitch channel
+                <input id="p-channel" type="text" placeholder="channel name" autocapitalize="none" spellcheck="false"></label>
+              <label class="field" data-clips>Order
+                <select id="p-pick"><option value="top">Most viewed first</option><option value="random">Random</option></select></label>
+              <label class="field" data-clips>From
+                <select id="p-range"><option value="24hr">Last 24 hours</option><option value="7d">Last 7 days</option><option value="30d">Last 30 days</option><option value="6m">Last 6 months</option><option value="1y">Last year</option><option value="all">All time</option></select></label>
+              <label class="field" data-clips>Length
+                <select id="p-maxlen"><option value="0">Any length</option><option value="15">Up to 15 s</option><option value="20">Up to 20 s</option><option value="30">Up to 30 s</option><option value="45">Up to 45 s</option><option value="60">Up to 60 s</option></select></label>
+              <label class="field" data-clips>Longer clips
+                <select id="p-lenmode"><option value="skip">Skip them</option><option value="cut">Cut them off</option></select></label>
+            </div>
+            <div class="form-grid" data-clips>
+              <label class="field">Skip titles containing
+                <input id="p-exclude" type="text" placeholder="comma separated"></label>
+              <label class="field">Only clips by
+                <input id="p-creators" type="text" placeholder="clipper names, empty for all"></label>
+            </div>
+            <div class="form-row" style="align-items:center">
+              <label class="check" data-clips><input id="p-info" type="checkbox">Title, clipper and date</label>
+              <label class="check" data-clips><input id="p-timer" type="checkbox">Countdown</label>
+              <label class="check"><input id="p-shuffle" type="checkbox">Shuffle</label>
+              <label class="field" style="flex:1 1 200px">Volume <input id="p-volume" type="range" min="0" max="100"></label>
+            </div>
+            <div class="form-row" data-need="operator">
+              <button class="btn-accent" id="p-save">Save clip settings</button>
+              <button id="p-refresh" data-clips>Reload clips now</button>
+            </div>
+          </fieldset>
+          <div class="small muted" style="margin-top:12px" id="p-state"></div>
+        </div>
       </div>
-      <div class="metric">
-        <div class="l">SRTLA links</div>
-        <div class="v num" id="ingestpeers">-</div>
+    </section>
+
+    <!-- ============================== team -->
+    <section class="view" data-section="team" hidden>
+      <div class="page-head"><div><h1>Team</h1><div class="sub" id="team-sub">Who can work on this stream</div></div></div>
+      <div class="stack">
+        <div class="card">
+          <h2>Members</h2>
+          <div class="sub">Viewer sees the control room. Operator runs the show and gets the encoder URLs. Owner also manages Twitch and the team</div>
+          <div class="list" id="members"></div>
+          <div class="form-row" style="margin-top:12px">
+            <input id="member-name" type="text" placeholder="Account name" list="member-users" autocapitalize="none" spellcheck="false">
+            <datalist id="member-users"></datalist>
+            <select id="member-role" style="flex:0 1 160px"><option value="viewer">Viewer</option><option value="operator" selected>Operator</option><option value="owner">Owner</option></select>
+            <button id="member-add">Add to team</button>
+          </div>
+          <p class="small muted" style="margin:12px 0 0">Accounts are created by a server admin.</p>
+        </div>
       </div>
-      <div class="metric">
-        <div class="l">RTT</div>
-        <div class="v num" id="ingestrtt">-</div>
+    </section>
+
+    <!-- ============================== server admin -->
+    <section class="view" data-section="admin" hidden>
+      <div class="page-head"><div><h1>Server</h1><div class="sub">Streamers and accounts on this machine</div></div></div>
+      <div class="stack">
+        <div class="card">
+          <h2>Streamers</h2>
+          <div class="sub">Each streamer gets an own stream key, OBS, watchdog, BRB and Twitch list. One OBS costs about 1-2 GB of memory and a share of the CPU</div>
+          <div class="list" id="admin-tenants"></div>
+          <div class="form-row" style="margin-top:12px">
+            <input id="t-id" type="text" placeholder="id, e.g. anna" maxlength="16" autocapitalize="none" spellcheck="false">
+            <input id="t-name" type="text" placeholder="Display name" maxlength="64">
+            <input id="t-owner" type="text" placeholder="Owner account (optional)" list="admin-users-list" autocapitalize="none" spellcheck="false">
+            <datalist id="admin-users-list"></datalist>
+            <button id="t-add">Add streamer</button>
+          </div>
+          <div class="small muted" style="margin-top:12px" id="prov-state"></div>
+        </div>
+
+        <div class="card">
+          <h2>Accounts</h2>
+          <div class="sub">Admins see and manage every streamer. Everyone else only sees the streamers whose team they are in</div>
+          <div class="list" id="admin-users"></div>
+          <div class="form-row" style="margin-top:12px">
+            <input id="u-name" type="text" placeholder="Account name" maxlength="32" autocapitalize="none" spellcheck="false">
+            <input id="u-pass" type="password" placeholder="Password, 10+ characters" autocomplete="new-password">
+            <label class="check" style="flex:0 0 auto"><input id="u-admin" type="checkbox">Admin</label>
+            <button id="u-add">Create account</button>
+          </div>
+        </div>
       </div>
-    </div>
-    <div class="actions">
-      <button class="btn-sm btn-gray" id="ingestmute">Mute</button>
-      <button class="btn-sm btn-warn" id="ingestfix">&#128295;&nbsp;Fix A/V</button>
-      <span class="muted" style="margin-left:auto;align-self:center">
-        Dropped frames <span class="num" id="dropped">-</span></span>
-    </div>
-  </div>
+    </section>
 
-  <div class="card span2">
-    <h2>Scene <span class="badge on" id="scenebadge">-</span></h2>
-    <div class="scenes" id="scenes"></div>
-
-    <div class="row" style="margin-top:16px">
-      <span>Auto&#8209;BRB
-        <span class="muted">- switch away when the ingest drops</span></span>
-      <button class="btn-sm btn-gray" id="failovertoggle">&hellip;</button>
-    </div>
-    <div id="failoverwarn" hidden>
-      &#9888; Automatic switching is <strong>paused</strong>. Scenes stay put so you can
-      build them - but if the connection drops while you're live, viewers will see
-      it. Turn this back on before streaming.
-    </div>
-
-    <h2 style="margin-top:20px">Live scenes
-      <span class="muted" style="text-transform:none">&#9679; take part in BRB failover</span></h2>
-    <div class="muted" style="margin-bottom:10px">
-      Add a scene here to use it as an on-air layout (second camera, picture-in-picture,
-      overlay). Each one gets the ingest wired in automatically; arrange the rest in OBS.
-      If the connection drops you go to BRB and come back to whichever live scene you
-      were on.
-    </div>
-    <div id="livescenes"></div>
-    <div class="row" style="margin-top:10px">
-      <input id="livescenename" type="text" placeholder="Scene name (e.g. PiP Cam)">
-      <button id="addlivescene" class="btn-blue">Add</button>
-    </div>
-  </div>
-
-  <div class="card">
-    <h2>Ingest bitrate <span class="muted" style="text-transform:none">past 60 sec</span></h2>
-    <canvas id="chart"></canvas>
-  </div>
-
-  <div class="card span2">
-    <h2>Connect your encoder <span class="muted" style="text-transform:none">one key, all three protocols</span>
-      <button class="btn-sm btn-gray" id="showkey" style="margin-left:auto">Show key</button></h2>
-    <div class="kv"><span class="l">SRTLA</span><code id="url-srtla">-</code></div>
-    <div class="kv"><span class="l">SRT</span><code id="url-srt">-</code></div>
-    <div class="kv"><span class="l">RTMP</span><code id="url-rtmp">-</code></div>
-    <div class="muted" style="margin-top:8px">RTMP: server
-      <code id="url-rtmp-server">-</code>, stream key = the same key as
-      above - some apps (OBS included) want those in two separate fields
-      instead of one URL. Needs H.264 + AAC - for HEVC/H.265 use SRT or
-      SRTLA instead.</div>
-  </div>
-
-  <div class="card span2">
-    <h2>Twitch destinations <span class="muted" style="text-transform:none">restreamed from one OBS output, no re-encode</span></h2>
-    <div id="channels"></div>
-    <div class="row" style="margin-top:12px">
-      <input id="channelname" type="text" placeholder="Label (e.g. Main channel)">
-      <input id="channelkey" type="password" placeholder="Twitch stream key">
-      <button id="addchannel" class="btn-blue">Add</button>
-    </div>
-  </div>
-
-  <div class="card span2">
-    <h2>BRB screen</h2>
-    <div class="row">
-      <input id="brbfile" type="file" accept="video/*,image/*">
-      <button id="upload">Upload</button>
-    </div>
-    <div class="muted" id="brbstate"></div>
-
-    <h2 style="margin-top:20px">Clips <span class="muted" style="text-transform:none">optional - your Twitch clips over the BRB media while you're away</span></h2>
-    <div class="row">
-      <select id="pmode">
-        <option value="off">Off - just the BRB media</option>
-        <option value="clips">Play my Twitch clips</option>
-      </select>
-    </div>
-    <div id="prow-clips">
-      <div class="row">
-        <input id="pchannel" type="text" placeholder="Twitch channel name">
-        <select id="ppick">
-          <option value="top">Top - most viewed</option>
-          <option value="random">Random - any clip</option>
-        </select>
+    <!-- ============================== account -->
+    <section class="view" data-section="account" hidden>
+      <div class="page-head"><div><h1>Account</h1><div class="sub" id="account-sub"></div></div></div>
+      <div class="stack">
+        <div class="card" id="pw-card">
+          <h2>Change password</h2>
+          <div class="sub">You will be signed out everywhere afterwards</div>
+          <div class="form-row">
+            <input id="pw-current" type="password" placeholder="Current password" autocomplete="current-password">
+            <input id="pw-new" type="password" placeholder="New password, 10+ characters" autocomplete="new-password">
+            <button id="pw-save">Change password</button>
+          </div>
+        </div>
+        <div class="card" id="pw-builtin" hidden>
+          <h2>Password</h2>
+          <div class="sub" style="margin-bottom:0">This is the server's built-in admin account. Its password is the bcrypt hash in .env (DASH_PASS_HASH); see .env.example for how to make a new one.</div>
+        </div>
+        <div class="card">
+          <h2>Sign out</h2>
+          <div class="sub">Ends the session in this browser</div>
+          <button id="logout-2">Sign out</button>
+        </div>
       </div>
-      <div class="row">
-        <select id="prange">
-          <option value="24hr">last 24 h</option>
-          <option value="7d">last 7 days</option>
-          <option value="30d">last 30 days</option>
-          <option value="6m">last 6 months</option>
-          <option value="1y">last year</option>
-          <option value="all">all time</option>
-        </select>
-        <select id="pmaxlen">
-          <option value="0">any length</option>
-          <option value="15">max 15 s</option>
-          <option value="20">max 20 s</option>
-          <option value="30">max 30 s</option>
-          <option value="45">max 45 s</option>
-          <option value="60">max 60 s</option>
-        </select>
-        <select id="plenmode">
-          <option value="skip">skip longer clips</option>
-          <option value="cut">cut them off</option>
-        </select>
+    </section>
+
+    <!-- ============================== license and open source -->
+    <section class="view" data-section="about" hidden>
+      <div class="page-head"><div><h1>License &amp; open source</h1><div class="sub">Who made what this panel runs on</div></div></div>
+      <div class="stack">
+        <div class="card">
+          <h2 id="lic-title">exnfachstreamen</h2>
+          <div class="sub" id="lic-text"></div>
+        </div>
+        <div class="card">
+          <h2>Open-source components</h2>
+          <div class="sub">Everything this stack builds on, with its license. Thank you to all of these projects</div>
+          <div style="overflow-x:auto"><table class="oss"><thead><tr><th>Component</th><th>Used for</th><th>License</th></tr></thead><tbody id="oss"></tbody></table></div>
+        </div>
       </div>
-      <div class="row">
-        <input id="pexclude" type="text" placeholder="Skip titles containing (comma separated)">
-      </div>
-      <div class="row">
-        <input id="pcreators" type="text" placeholder="Only clips by these clippers (comma separated, empty = all)">
-      </div>
-      <div class="row">
-        <label class="muted"><input id="pinfo" type="checkbox"> Show title, clipper &amp; date</label>
-        <label class="muted"><input id="ptimer" type="checkbox"> Countdown</label>
-        <button id="pclipsnow" class="btn-gray btn-sm">Reload clips</button>
-      </div>
-    </div>
-    <div class="row">
-      <label class="muted"><input id="pshuffle" type="checkbox"> Shuffle</label>
-      <label class="muted" style="flex:1;display:flex;gap:10px;align-items:center">Volume
-        <input id="pvolume" type="range" min="0" max="100" style="flex:1"></label>
-      <button id="psave">Save</button>
-    </div>
-    <div class="muted" id="pstate"></div>
-  </div>
+    </section>
 
-</div></div>
-<div id="toast"></div>
+  </main>
 
-<script>
-const $ = id => document.getElementById(id);
+  <!-- Phone tab bar -->
+  <nav class="tabbar" id="tabbar">
+    <a href="#" data-view="control"><svg class="i"><use href="#i-control"/></svg>Control</a>
+    <a href="#" data-view="outputs" data-need="operator"><svg class="i"><use href="#i-outputs"/></svg>Outputs</a>
+    <a href="#" data-view="brb"><svg class="i"><use href="#i-brb"/></svg>BRB</a>
+    <a href="#" data-view="more"><svg class="i"><use href="#i-more"/></svg>More</a>
+  </nav>
+</div>
 
-function toast(msg) {
-  const t = $('toast'); t.textContent = msg; t.style.display = 'block';
-  setTimeout(() => t.style.display = 'none', 3000);
-}
+<!-- Phone "More" sheet: the sidebar's lower half -->
+<template id="more-tpl">
+  <section class="view" data-section="more">
+    <div class="page-head"><div><h1>More</h1></div></div>
+    <div class="card"><nav class="nav" id="more-nav"></nav></div>
+  </section>
+</template>
 
-async function post(url, body, isForm) {
-  const opts = { method: 'POST' };
-  if (body) {
-    if (isForm) opts.body = body;
-    else { opts.body = JSON.stringify(body);
-           opts.headers = { 'Content-Type': 'application/json' }; }
-  }
-  const r = await fetch(url, opts);
-  if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
-  return r.json();
-}
-
-// ---- Bitrate chart (rolling 60s, canvas) ----
-const samples = [];   // {t, kbps}
-function drawChart() {
-  const c = $('chart'), ctx = c.getContext('2d');
-  // Draw in CSS pixels and let one transform absorb the device ratio. The
-  // offsets below (the 18px reserved for the top gridline, the 4px label
-  // inset) are layout distances, but scaling only the font and line widths -
-  // as this did - left them in device pixels, so on a 3x phone they came out
-  // a third of their intended size and the top label was clipped off the
-  // canvas. Height comes from the element now instead of a 160 that had
-  // drifted from the 150px in the stylesheet, which was squashing every
-  // frame vertically.
-  const dpr = devicePixelRatio;
-  const W = c.clientWidth, H = c.clientHeight;
-  c.width = W * dpr; c.height = H * dpr;
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, W, H);
-  const now = Date.now(), span = 60000;
-  const pts = samples.filter(s => now - s.t < span);
-  const max = Math.max(1000, ...pts.map(p => p.kbps)) * 1.15;
-  ctx.strokeStyle = 'rgba(141,149,166,.15)'; ctx.lineWidth = 1;
-  ctx.font = '11px sans-serif';
-  ctx.fillStyle = 'rgba(141,149,166,.7)';
-  for (let i = 1; i <= 3; i++) {
-    const y = H - (H - 18) * i / 3 - 4;
-    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
-    ctx.fillText(`${Math.round(max * i / 3 / 100) / 10} Mbps`, 6, y - 4);
-  }
-  if (pts.length < 2) return;
-  ctx.beginPath();
-  pts.forEach((p, i) => {
-    const x = W - (now - p.t) / span * W;
-    const y = H - 4 - (H - 22) * (p.kbps / max);
-    i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
-  });
-  ctx.strokeStyle = '#9b6cff'; ctx.lineWidth = 2; ctx.stroke();
-  ctx.lineTo(W, H); ctx.lineTo(W - (now - pts[0].t) / span * W, H); ctx.closePath();
-  ctx.fillStyle = 'rgba(155,108,255,.16)'; ctx.fill();
-}
-
-// OBS reports stream duration in ms; show it the way a stopwatch would.
-function hms(ms) {
-  const t = Math.max(0, Math.floor((ms || 0) / 1000));
-  const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, sec = t % 60;
-  const pad = n => String(n).padStart(2, '0');
-  return h ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`;
-}
-
-// ---- Click to copy ----
-// navigator.clipboard needs a secure context. Served over HTTPS that is fine,
-// but the same panel opened on a bare IP (the no-domain fallback described in
-// caddy/Caddyfile) is not, and there the API is simply absent. Fall back to
-// the old execCommand path rather than failing silently.
-async function copyText(text) {
-  try {
-    if (navigator.clipboard && window.isSecureContext) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch { /* fall through */ }
-  try {
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.setAttribute('readonly', '');
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    ta.select();
-    const ok = document.execCommand('copy');
-    document.body.removeChild(ta);
-    return ok;
-  } catch { return false; }
-}
-
-// Delegated, so it also covers elements re-rendered by the refresh loop.
-document.addEventListener('click', async ev => {
-  const el = ev.target.closest('code.copy');
-  if (!el) return;
-  const text = el.dataset.copy || el.textContent;
-  // The markup ships "-" as a placeholder until /api/connection-info lands;
-  // copying that to the clipboard would be a silent no-op with a success toast.
-  if (!text || text === '-') return;
-  if (await copyText(text)) {
-    el.classList.add('copied');
-    setTimeout(() => el.classList.remove('copied'), 900);
-    toast('Copied');
-  } else {
-    toast('Could not copy - select the text manually');
-  }
-});
-
-// ---- Failover switch ----
-// Mirrors the config, never guesses: the button reflects what the last
-// /api/status said, so a toggle made in another browser tab shows up here on
-// the next refresh instead of the two views disagreeing.
-let failoverOn = true;
-function renderFailover(enabled) {
-  failoverOn = enabled;
-  const btn = $('failovertoggle');
-  const warn = $('failoverwarn');
-  if (!btn) return;
-  btn.textContent = enabled ? 'On' : 'Paused';
-  btn.className = 'btn-sm ' + (enabled ? 'btn-gray' : 'btn-warn');
-  btn.title = enabled
-    ? 'Switching to BRB automatically when the ingest drops. Click to pause.'
-    : 'Automatic switching is off - scenes stay where you put them.';
-  if (warn) warn.hidden = enabled;
-}
-
-// ---- Live scenes ----
-// LIVE itself is listed but not removable: it's the scene the watchdog falls
-// back to when the one you were on disappears, so something has to hold that
-// position. The backend enforces this too - this only avoids offering a
-// button that would be rejected.
-function renderLiveScenes(live) {
-  const box = $('livescenes');
-  if (!box) return;
-  box.innerHTML = '';
-  live.forEach(name => {
-    const row = document.createElement('div');
-    row.className = 'livescene';
-    const label = document.createElement('span');
-    label.textContent = name;
-    row.appendChild(label);
-    if (name === 'LIVE') {
-      const note = document.createElement('span');
-      note.className = 'muted';
-      note.textContent = 'default';
-      row.appendChild(note);
-    } else {
-      const btn = document.createElement('button');
-      btn.className = 'btn-sm btn-gray';
-      btn.textContent = 'Remove';
-      btn.title = 'Stops counting as a live scene. The scene stays in OBS.';
-      btn.onclick = () => {
-        if (!confirm(`Stop using "${name}" as a live scene?\n\n`
-                   + `The scene and its layout stay in OBS - it just no longer `
-                   + `takes part in BRB failover.`)) return;
-        fetch(`/api/live-scenes/${encodeURIComponent(name)}`, { method: 'DELETE' })
-          .then(async r => { if (!r.ok) throw new Error((await r.json()).detail);
-                             toast(`${name} is no longer a live scene`); refresh(); })
-          .catch(e => toast(e.message));
-      };
-      row.appendChild(btn);
-    }
-    box.appendChild(row);
-  });
-}
-
-// ---- Twitch channel rows ----
-// Built node by node rather than with innerHTML: ch.name is operator-supplied
-// and persisted in config.json, so a template literal here would be stored XSS
-// that fires for everyone who opens the dashboard afterwards.
-function channelRow(ch) {
-  const div = document.createElement('div');
-  div.className = 'channel';
-  const label = document.createElement('span');
-  label.textContent = ch.name;
-  const del = document.createElement('button');
-  del.className = 'btn-sm btn-gray del';
-  del.textContent = 'Remove';
-  div.append(label, del);
-  div.querySelector('.del').onclick = () => {
-    if (!confirm(`Remove ${ch.name}?`)) return;
-    fetch(`/api/twitch-channels/${ch.id}`, { method: 'DELETE' })
-      .then(refresh).catch(e => toast(e.message));
-  };
-  return div;
-}
-
-// ---- Connection info (fetched once - it's static) ----
-(async () => {
-  try {
-    const info = await (await fetch('/api/connection-info')).json();
-    const masked = url => url.split(info.rtmp_key).join('•'.repeat(12));
-    let shown = false;
-
-    // What a click copies, kept separate from what is displayed: the whole
-    // point of the mask is to keep the key off a screen that may be shared,
-    // and you still want to paste the real URL into your phone. So copying
-    // always yields the unmasked value, whether or not it is revealed.
-    function put(id, real, display) {
-      const el = $(id);
-      el.textContent = display;
-      el.dataset.copy = real;
-      el.classList.add('copy');
-      el.title = 'Click to copy';
-    }
-
-    function render() {
-      put('url-srtla', info.srtla, shown ? info.srtla : masked(info.srtla));
-      put('url-srt', info.srt, shown ? info.srt : masked(info.srt));
-      put('url-rtmp', info.rtmp, shown ? info.rtmp : masked(info.rtmp));
-      put('url-rtmp-server', info.rtmp_server, info.rtmp_server);
-      $('showkey').textContent = shown ? 'Hide key' : 'Show key';
-    }
-    $('showkey').onclick = () => { shown = !shown; render(); };
-    render();
-  } catch (e) { toast('Could not load connection info'); }
-})();
-
-// ---- Main refresh loop ----
-async function refresh() {
-  let s;
-  try { s = await (await fetch('/api/status')).json(); }
-  catch { return; }
-  const o = s.obs, sc = s.scenes, ing = s.ingest;
-
-  renderFailover(s.failover_enabled !== false);
-
-  if (o) {
-    // Three states, not two. "Streaming" alone is the reassuring-but-wrong
-    // signal: OBS can be happily pushing bytes to Twitch while viewers stare
-    // at the BRB screen because the phone dropped. That case has to look
-    // different from a healthy stream at a glance, hence the amber warn state.
-    const degraded = o.streaming &&
-      ((sc && sc.current === 'BRB') || (ing && !ing.online));
-    const state = !o.streaming ? 'off' : (degraded ? 'warn' : 'on');
-
-    const b = $('streambadge');
-    b.textContent = !o.streaming ? 'OFFLINE' : (degraded ? 'ON AIR / BRB' : 'LIVE');
-    b.className = 'word ' + (state === 'on' ? 'on' : state === 'warn' ? 'warn' : 'off');
-    $('hero').className = 'card span2 ' +
-      (state === 'on' ? 'live' : state === 'warn' ? 'warn' : 'off');
-
-    // Only ever show the action that exists. A Stop button on an idle stream
-    // offers something that cannot happen, and while live the one button you
-    // may need in a hurry should not sit next to one that ends the broadcast.
-    $('start').hidden = o.streaming;
-    $('stop').hidden = !o.streaming;
-    $('start').disabled = false;
-    $('stop').disabled = false;
-
-    $('streamtime').textContent = o.streaming ? hms(o.duration_ms) : '';
-    $('dropped').textContent =
-      o.total_frames ? `${o.dropped_frames} / ${o.total_frames}` : '-';
-  } else {
-    // OBS unreachable: the last known state is now a guess, so keep the
-    // button visible for layout but refuse to pretend it would work.
-    $('start').disabled = true;
-    $('stop').disabled = true;
-  }
-
-  if (sc) {
-    const b = $('scenebadge');
-    b.textContent = sc.current;
-    b.className = 'badge ' + (sc.current === 'BRB' ? 'brb' : 'on');
-    const live = s.live_scenes || [];
-    const box = $('scenes'); box.innerHTML = '';
-    sc.all.forEach(name => {
-      const btn = document.createElement('button');
-      btn.className = 'scenebtn'
-        + (name === sc.current ? ' active' : '')
-        + (live.includes(name) ? ' live' : '');
-      btn.textContent = name;
-      btn.title = live.includes(name)
-        ? 'Live scene - the watchdog switches away on ingest loss and back here'
-        : 'Manual scene - failover stands down while this is on program';
-      btn.onclick = () => post('/api/scene', { name })
-        .then(refresh).catch(e => toast(e.message));
-      box.appendChild(btn);
-    });
-    renderLiveScenes(live);
-  }
-
-  if (ing) {
-    const b = $('ingestbadge');
-    b.textContent = ing.online ? 'Online' : 'Offline';
-    b.className = 'badge ' + (ing.online ? 'on' : 'off');
-    $('ingestbitrate').textContent = ing.online ? `${(ing.bitrate_kbps/1000).toFixed(1)} Mbps` : '-';
-    $('ingestpeers').textContent = ing.online ? (ing.peers || 1) : '-';
-    $('ingestrtt').textContent = ing.online && ing.rtt_ms != null ? `${Math.round(ing.rtt_ms)} ms` : '-';
-    const mb = $('ingestmute');
-    // null = OBS unreachable or the source isn't created yet - don't offer a
-    // toggle whose current state we can't show.
-    mb.disabled = ing.muted == null;
-    mb.textContent = ing.muted ? 'Unmute' : 'Mute';
-    const now = Date.now();
-    samples.push({ t: now, kbps: ing.online ? ing.bitrate_kbps : 0 });
-    while (samples.length && now - samples[0].t > 65000) samples.shift();
-    drawChart();
-  }
-
-  const box = $('channels'); box.innerHTML = '';
-  (s.twitch_channels || []).forEach(ch => box.appendChild(channelRow(ch)));
-
-  $('brbstate').textContent = s.brb_file ? `Current: ${s.brb_file}` : 'No BRB media yet';
-}
-
-// ---- Buttons ----
-$('start').onclick = () =>
-  post('/api/stream/start').then(() => toast('Stream started'))
-    .catch(e => toast(e.message));
-$('stop').onclick = () => {
-  if (confirm('Stop the stream?'))
-    post('/api/stream/stop').then(() => toast('Stream stopped'))
-      .catch(e => toast(e.message));
-};
-$('ingestfix').onclick = () =>
-  post('/api/ingest/fix').then(() => toast('Ingest source restarted'))
-    .catch(e => toast(e.message));
-$('ingestmute').onclick = () =>
-  post('/api/ingest/mute')
-    .then(r => { toast(r.muted ? 'Ingest muted' : 'Ingest unmuted'); refresh(); })
-    .catch(e => toast(e.message));
-$('failovertoggle').onclick = () => {
-  const next = !failoverOn;
-  if (!next && !confirm(
-        'Pause automatic BRB switching?\n\n'
-      + 'Scenes will stay where you put them, which is what you want while '
-      + 'building a layout or placing an alert overlay.\n\n'
-      + 'While paused there is no failsafe: if the ingest drops during a '
-      + 'live stream, viewers keep seeing the frozen feed.')) return;
-  post('/api/failover', { enabled: next })
-    .then(r => { renderFailover(r.failover_enabled);
-                 toast(r.failover_enabled
-                   ? 'Auto-BRB on' : 'Auto-BRB paused - remember to re-enable');
-                 refresh(); })
-    .catch(e => toast(e.message));
-};
-
-$('addlivescene').onclick = () => {
-  const name = $('livescenename').value.trim();
-  if (!name) return toast('Scene name required');
-  post('/api/live-scenes', { name })
-    .then(() => { $('livescenename').value = '';
-                  toast(`${name} added - arrange it in OBS`); refresh(); })
-    .catch(e => toast(e.message));
-};
-
-$('addchannel').onclick = () => {
-  const name = $('channelname').value.trim();
-  const key = $('channelkey').value.trim();
-  if (!name || !key) return toast('Label and key are both required');
-  post('/api/twitch-channels', { name, key })
-    .then(() => { $('channelname').value = ''; $('channelkey').value = '';
-                  toast('Channel added'); refresh(); })
-    .catch(e => toast(e.message));
-};
-$('upload').onclick = () => {
-  const f = $('brbfile').files[0];
-  if (!f) return toast('Pick a file first');
-  const fd = new FormData(); fd.append('file', f);
-  post('/api/brb', fd, true)
-    .then(r => { toast('BRB updated: ' + r.file); refresh(); })
-    .catch(e => toast(e.message));
-};
-// ---- BRB playlist ----
-let playerLoaded = false;
-function renderPlayerRows() {
-  const m = $('pmode').value;
-  $('prow-clips').style.display = m === 'clips' ? '' : 'none';
-}
-function renderPlayerState(p) {
-  const c = p.clips || {};
-  let t = '';
-  if (p.mode === 'off') t = 'Off.';
-  if (p.mode === 'clips') {
-    t = c.busy ? `Loading clips (${c.progress || '...'})`
-      : `${c.count || 0} clips ready` + (c.candidates != null ? ` of ${c.candidates} matching` : '')
-        + (c.updated ? ` (updated ${c.updated})` : '');
-    if (c.error) t += ' - ' + c.error;
-  }
-  if (p.mode !== 'off' && p.last_event) t += ' Last: ' + p.last_event;
-  $('pstate').textContent = t;
-}
-async function loadPlayer() {
-  const p = await (await fetch('/api/brb-player')).json();
-  if (!playerLoaded) {          // fill the form once, never over the user's typing
-    $('pmode').value = p.mode;
-    $('pchannel').value = p.clips_channel;
-    $('prange').value = p.clips_range;
-    $('ppick').value = p.clips_pick;
-    $('pmaxlen').value = String(p.clips_max_len);
-    $('plenmode').value = p.clips_len_mode;
-    $('pexclude').value = (p.clips_exclude || []).join(', ');
-    $('pcreators').value = (p.clips_creators || []).join(', ');
-    $('pinfo').checked = p.overlay_info;
-    $('ptimer').checked = p.overlay_timer;
-    $('pshuffle').checked = p.shuffle;
-    $('pvolume').value = p.volume;
-    renderPlayerRows();
-    playerLoaded = true;
-  }
-  renderPlayerState(p);
-}
-$('pmode').onchange = renderPlayerRows;
-$('psave').onclick = () =>
-  post('/api/brb-player', {
-    mode: $('pmode').value,
-    clips_channel: $('pchannel').value, clips_range: $('prange').value,
-    clips_pick: $('ppick').value, clips_max_len: +$('pmaxlen').value,
-    clips_len_mode: $('plenmode').value, clips_exclude: $('pexclude').value,
-    clips_creators: $('pcreators').value,
-    overlay_info: $('pinfo').checked, overlay_timer: $('ptimer').checked,
-    shuffle: $('pshuffle').checked, volume: +$('pvolume').value,
-  }).then(p => { toast('Clips saved'); renderPlayerState(p); })
-    .catch(e => toast(e.message));
-$('pclipsnow').onclick = () =>
-  post('/api/brb-player/refresh-clips').then(() => toast('Reloading clips...'))
-    .catch(e => toast(e.message));
-loadPlayer().catch(() => {});
-setInterval(() => loadPlayer().catch(() => {}), 5000);
-
-$('logout').onclick = (e) => {
-  e.preventDefault();
-  post('/api/logout').finally(() => location.href = '/login');
-};
-
-refresh();
-setInterval(refresh, 2000);
-</script>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="/static/app.js"></script>
 </body>
 </html>

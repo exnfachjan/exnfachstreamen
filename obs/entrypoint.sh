@@ -22,7 +22,15 @@ fi
 # after showing the wizard, but rewriting user.ini on every start put false
 # back, so the wizard returned after every restart and rebuild.
 printf '[General]\nPre31Migrated=true\n' > "$CONF/global.ini"
-envsubst < /opt/obs-config-seed/global.ini.tmpl > "$CONF/user.ini"
+# OBS_PREVIEW=0 (default): OBS does not draw its preview. Compositing runs on
+# the CPU here (llvmpipe), and the preview is a second full render of the
+# canvas every frame that nobody sees while no one has the remote desktop
+# open. The stream itself is unaffected. Right-click the preview area in the
+# remote desktop -> "Enable Preview" to see it while arranging scenes; the
+# next container start turns it off again.
+case "${OBS_PREVIEW:-0}" in 1|true|yes) OBS_PREVIEW_ENABLED=true ;; *) OBS_PREVIEW_ENABLED=false ;; esac
+export OBS_PREVIEW_ENABLED
+envsubst '$OBS_PREVIEW_ENABLED' < /opt/obs-config-seed/global.ini.tmpl > "$CONF/user.ini"
 mkdir -p "$CONF/plugin_config/obs-websocket"
 cat > "$CONF/plugin_config/obs-websocket/config.json" <<EOF
 {
@@ -60,18 +68,21 @@ Xkasmvnc :99 -geometry 1920x1080 -depth 24 \
 # Dummy audio server so OBS's mixer has somewhere to live.
 pulseaudio --daemonize=yes --exit-idle-time=-1 --disallow-exit || true
 
-# Sunshine: high-quality remote desktop via Moonlight clients. Software
-# x264 encode of the same virtual display. Web UI (pairing) on :47990,
-# credentials admin / $OBS_WS_PASSWORD unless SUNSHINE_PASSWORD is set.
-mkdir -p "$HOME/.config/sunshine"
-if [ ! -f "$HOME/.config/sunshine/sunshine.conf" ]; then
-    cat > "$HOME/.config/sunshine/sunshine.conf" <<EOF
-capture = x11
-encoder = software
-EOF
-fi
-sunshine --creds admin "${SUNSHINE_PASSWORD:-$OBS_WS_PASSWORD}" >/dev/null 2>&1 || true
-sunshine >/var/log/sunshine.log 2>&1 &
+# Sunshine (Moonlight remote desktop): off unless ENABLE_SUNSHINE=1. Its
+# ports are not published by docker-compose.yml, so unless you opened them
+# yourself it was unreachable anyway - a process holding memory for nothing.
+# Web UI (pairing) on :47990, credentials admin / $OBS_WS_PASSWORD unless
+# SUNSHINE_PASSWORD is set.
+case "${ENABLE_SUNSHINE:-0}" in
+    1|true|yes)
+        mkdir -p "$HOME/.config/sunshine"
+        if [ ! -f "$HOME/.config/sunshine/sunshine.conf" ]; then
+            printf 'capture = x11\nencoder = software\n' > "$HOME/.config/sunshine/sunshine.conf"
+        fi
+        sunshine --creds admin "${SUNSHINE_PASSWORD:-$OBS_WS_PASSWORD}" >/dev/null 2>&1 || true
+        sunshine >/var/log/sunshine.log 2>&1 &
+        ;;
+esac
 
 # Give Xvfb a moment before OBS attaches to it.
 sleep 2

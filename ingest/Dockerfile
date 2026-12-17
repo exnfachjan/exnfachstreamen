@@ -1,5 +1,5 @@
 # ============================================================================
-#  ingest - SRT + SRTLA + RTMP, single stream key, no panel.
+#  ingest - SRT + SRTLA + RTMP, one stream key per streamer, no panel.
 #
 #  Origin: trimmed fork of exnfachjan/streamserver. The Django panel (SLSPanel)
 #  is gone - sls (srt-live-server) already has its own stream-id database and
@@ -48,8 +48,7 @@ COPY conf/entrypoint.sh     /entrypoint.sh
 COPY conf/apikey.py         /usr/local/bin/apikey.py
 COPY conf/reload-watcher.sh /usr/local/bin/reload-watcher.sh
 COPY conf/push-to-rtmp.sh   /usr/local/bin/push-to-rtmp.sh
-RUN chmod +x /entrypoint.sh /usr/local/bin/reload-watcher.sh /usr/local/bin/push-to-rtmp.sh && \
-    printf '' > /etc/nginx/restream.d/targets.conf
+RUN chmod +x /entrypoint.sh /usr/local/bin/reload-watcher.sh /usr/local/bin/push-to-rtmp.sh
 
 # GPL-3.0 obligation carried over from the upstream sls/srtla_rec binaries.
 COPY LICENSE THIRD-PARTY.md /usr/share/licenses/ingest/

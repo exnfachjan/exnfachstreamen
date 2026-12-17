@@ -117,8 +117,8 @@ needed; `:443` alone leaves Caddy with no certificate to serve.
 - **2 OCPUs is tight, not comfortable.** OBS's own compositing is
   software-rendered (`LIBGL_ALWAYS_SOFTWARE=1` - no GPU on Ampere), and that
   alone can peg close to both cores at idle, before any encoding happens.
-  `obs/config/profile-basic.ini` and `watchdog/watchdog.py`'s `CANVAS_W`/
-  `CANVAS_H` are both set to 1280x720 (matching the actual stream output) for
+  `obs/config/profile-basic.ini` is set to a 1280x720 canvas (the watchdog
+  follows whatever OBS reports) (matching the actual stream output) for
   exactly this reason - compositing at a higher canvas than you ever encode
   just burns CPU on a downscale nobody sees. Don't raise the canvas
   resolution above the output resolution on a 2-OCPU box. Check load with

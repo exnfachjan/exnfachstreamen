@@ -1,34 +1,40 @@
 # Internal auth gate behind the Cloudflare tunnel - plain HTTP, no TLS.
 #
-# Cloudflare terminates TLS for the panel hostname and cloudflared (its own
-# container in docker-compose.yml) forwards every request here as
-# http://caddy:80. No port of this container is published on the host, so the
-# only way to reach it is through the tunnel.
+# Cloudflare terminates TLS for the panel hostname and cloudflared forwards
+# every request here as http://caddy:80. No port of this container is
+# published, so the tunnel is the only way in.
 #
-# Authentication is a session cookie issued by the dashboard's own login page;
-# Caddy asks the dashboard to validate it (forward_auth) on every protected
-# request, so the remote OBS (noVNC) is covered by the same login.
+# Every request except the login itself is checked by the dashboard
+# (forward_auth -> /auth/verify) against the session cookie it issued. For a
+# streamer's remote desktop the dashboard also checks that the user is at
+# least an operator of that streamer.
 
 {
-	# No certificates to manage: the site below is http:// only, and this
-	# stops Caddy from trying to redirect anything to an HTTPS it doesn't serve.
 	auto_https off
 }
 
 :80 {
-	# Public: the login page and the login endpoint themselves.
-	@public path /login /api/login
+	@public path /login /api/login /static/*
 	handle @public {
 		reverse_proxy dashboard:8000
 	}
 
-	# Remote OBS via noVNC:  /obs/vnc.html?path=obs/websockify&autoconnect=true
-	handle_path /obs/* {
+	# Remote OBS per streamer (KasmVNC web client):
+	#   /obs/<id>/vnc.html?path=obs/<id>/websockify&autoconnect=true
+	# The id pattern matches the dashboard's (stack.py TENANT_ID_RE), so the
+	# upstream host can only ever be obs-<something valid>. Every streamer's
+	# OBS answers to obs-<id>; main's through a network alias.
+	@obs path_regexp obs ^/obs/([a-z][a-z0-9]{1,15})/
+	handle @obs {
 		forward_auth dashboard:8000 {
 			uri /auth/verify
 		}
-		reverse_proxy obs:6080
+		uri strip_prefix /obs/{re.obs.1}
+		reverse_proxy obs-{re.obs.1}:6080
 	}
+
+	# Old bookmark (before multi-streamer support) -> main's remote desktop.
+	redir /obs/vnc.html /obs/main/vnc.html?path=obs/main/websockify&autoconnect=true 302
 
 	handle {
 		forward_auth dashboard:8000 {

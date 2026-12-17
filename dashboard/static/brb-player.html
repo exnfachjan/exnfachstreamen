@@ -1,10 +1,11 @@
 <!doctype html>
 <!--
   BRB player - loaded by OBS's "BRB Player" browser source while the BRB scene
-  is on air (see dashboard/app.py: apply_brb_player). Not a page for people.
+  is on air (see dashboard/clips.py: apply_player). Not a page for people.
+  Served per streamer at /brb/<id>/player; its data sits next to it.
 
   Plays the channel's Twitch clips (downloaded and converted by the
-  dashboard, served from /brb/clips/).
+  dashboard, served from /brb/<id>/clips/).
 
   Clip overlay: title, "clipped by", date and game slide in for a few seconds
   at the start of each clip; optional countdown in the corner.
@@ -75,12 +76,14 @@ let cur = null;        // clip on screen
 // failure used to trigger BOTH onerror and play().catch, each starting the
 // next clip, doubling the playback chains on every failure until the page
 // flipped through clips every few milliseconds.
+// /brb/<id>/player -> /brb/<id>/player/state and .../log
+const BASE = location.pathname.replace(/\/$/, '');
 let gen = 0;
 let failures = 0;      // clips failed in a row
 let infoTimer = null;
 
 function report(msg) {
-  try { fetch('/brb/player/log', { method: 'POST', body: msg }); } catch (e) {}
+  try { fetch(BASE + '/log', { method: 'POST', body: msg }); } catch (e) {}
 }
 window.onerror = (m) => report('js error: ' + m);
 
@@ -127,7 +130,7 @@ function clipLength() {
 // full round and after a run of failures, instead of playing a stale list.
 function reloadList(then, wait = 0) {
   if (wait) return setTimeout(() => reloadList(then), wait);
-  return fetch('/brb/player/state').then(r => r.json()).then(state => {
+  return fetch(BASE + '/state').then(r => r.json()).then(state => {
     S.clips = state.clips; S.cut_at = state.cut_at;
     S.overlay_info = state.overlay_info; S.overlay_timer = state.overlay_timer;
     S.volume = state.volume; S.shuffle = state.shuffle;
@@ -180,7 +183,7 @@ clipEl.ontimeupdate = () => {
 clipEl.onended = () => { if (cur) { gen++; playClip(); } };
 clipEl.onerror = () => { if (cur && clipEl.getAttribute('src')) skipClip(gen, 'load error'); };
 
-fetch('/brb/player/state').then(r => r.json()).then(state => {
+fetch(BASE + '/state').then(r => r.json()).then(state => {
   S = state;
   if (S.mode === 'off') return;
   order = S.shuffle ? shuffled(S.clips.length) : [...Array(S.clips.length).keys()];

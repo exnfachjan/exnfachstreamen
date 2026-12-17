@@ -324,7 +324,7 @@ CPU, x264 is the better default.
 
 If you do want it, the encoder is an OBS profile setting, not a compose setting:
 
-1. Open `https://<your-domain>/obs/vnc.html?path=obs/websockify&autoconnect=true`
+1. Open the dashboard → **Remote OBS** (`https://<your-domain>/obs/main/vnc.html?path=obs/main/websockify&autoconnect=true`)
 2. OBS → Settings → Output → Video Encoder → **FFmpeg VAAPI H.264**
 3. Set **Rate Control `CBR`**, your bitrate, and **Keyframe Interval `2`**
 4. Apply, then **verify a real stream goes live on Twitch**, not just that OBS
@@ -565,15 +565,12 @@ llvmpipe (`LIBGL_ALWAYS_SOFTWARE=1`), and `docker-compose.igpu.yml`
 deliberately does not change that - it hands over the encoder only. Cost scales
 with canvas pixels, so going 1080p roughly doubles it.
 
-**Resolution lives in two files and they have to agree.** If they drift, either
-the encoder downscales every frame for nothing, or the watchdog stretches
-sources past the edges of the canvas:
+**Resolution lives in the OBS profile:** `obs/config/profile-basic.ini` →
+`BaseCX/BaseCY` and `OutputCX/OutputCY`. The watchdog reads the canvas size
+from OBS itself, so there is no second place to keep in sync.
 
-- `obs/config/profile-basic.ini` → `BaseCX/BaseCY` and `OutputCX/OutputCY`
-- `watchdog/watchdog.py` → `CANVAS_W, CANVAS_H`
-
-`install.sh` asks for the resolution and writes both, which is the reliable way
-to do it. By hand, change both and set `FPSCommon=60` and `VBitrate=7000` for 1080p60
+`install.sh` asks for the resolution and writes it, which is the reliable way
+to do it. By hand, change it and set `FPSCommon=60` and `VBitrate=7000` for 1080p60
 (what `install.sh` writes for 1080). `profile-basic.ini` is only
 seeded on first run, so an existing install needs the change made in the OBS
 UI instead. Resetting the seed means dropping just that one volume, which

@@ -17,15 +17,27 @@ services:
       # not published - only OBS and the dashboard use them, both over the
       # compose network.
 
+  # The main streamer's OBS. In multi mode every further streamer gets its
+  # own copy (obs-<id>) from the provisioner, built from this same image.
   obs:
     build: ./obs
+    image: exnfachstreamen-obs:local
     restart: unless-stopped
     shm_size: 1g
     environment:
       OBS_WS_PASSWORD: ${OBS_WS_PASSWORD}
+      # Sunshine (Moonlight remote desktop) is off unless you open its ports
+      # yourself - see below. OBS_PREVIEW=0 stops OBS drawing its preview
+      # when nobody is looking; see docs/resources.md.
+      ENABLE_SUNSHINE: ${ENABLE_SUNSHINE:-0}
+      OBS_PREVIEW: ${OBS_PREVIEW:-0}
     volumes:
       - obs_config:/config
       - ./data/media:/media
+    networks:
+      default:
+        # Every streamer's OBS is reachable as obs-<id>; main included.
+        aliases: [obs-main]
     # No /dev/uinput here on purpose - see docker-compose.prod.yml. Docker
     # Desktop's Linux VM has no such device, so this compose file alone is
     # what you want for local testing; the bare-metal server needs the extra
@@ -45,7 +57,10 @@ services:
       - ingest
 
   watchdog:
-    build: ./watchdog
+    build:
+      context: .
+      dockerfile: watchdog/Dockerfile
+    image: exnfachstreamen-watchdog:local
     restart: unless-stopped
     environment:
       OBS_HOST: obs
@@ -61,20 +76,25 @@ services:
       # owns. A file rather than an HTTP call on purpose: the failsafe must
       # keep working while the dashboard is restarting or broken.
       - ./data/config:/data:ro
+    networks:
+      default:
+        aliases: [watchdog-main]
     depends_on:
       - obs
       - ingest
 
   dashboard:
-    build: ./dashboard
+    build:
+      context: .
+      dockerfile: dashboard/Dockerfile
     restart: unless-stopped
     environment:
-      OBS_HOST: obs
+      STACK_MODE: ${STACK_MODE:-single}
       OBS_PORT: "4455"
       OBS_WS_PASSWORD: ${OBS_WS_PASSWORD}
-      WATCHDOG_URL: http://watchdog:8081
       INGEST_STATS_URL: http://ingest:8080
-      INGEST_RTMP_HOST: ingest
+      # The main streamer's keys. Further streamers (multi mode) get theirs
+      # generated and stored in data/tenants.json.
       PUBLISH_KEY: ${PUBLISH_KEY}
       PLAY_KEY: ${PLAY_KEY}
       RESTREAM_KEY: ${RESTREAM_KEY}
@@ -85,17 +105,40 @@ services:
       SRTLA_PORT: "5000"
       SRT_PORT: "4001"
       RTMP_PORT: "1935"
-      RESTREAM_TARGETS_FILE: /restream.d/targets.conf
+      RESTREAM_DIR: /restream.d
       DASH_USER: ${DASH_USER}
       DASH_PASS_HASH: ${DASH_PASS_HASH}
+      PROVISION_TOKEN: ${PROVISION_TOKEN:-}
     volumes:
-      - ./data/media:/media
-      - ./data/config:/data
+      # All of data/: main's config and media where they always were
+      # (data/config, data/media), plus users.json, tenants.json and
+      # data/tenants/<id>/ for further streamers.
+      - ./data:/srv/data
       - restream_targets:/restream.d
+      # sls's admin API key, to register further streamers' key pairs.
+      - sls_state:/sls:ro
     depends_on:
       - obs
       - watchdog
       - ingest
+
+  # Multi mode only (COMPOSE_PROFILES=multi): creates and removes the
+  # per-streamer obs-<id> / watchdog-<id> containers. The one service with the
+  # Docker socket - no published port, not behind Caddy, token-protected,
+  # and it only ever syncs containers to data/tenants.json.
+  provisioner:
+    build: ./provisioner
+    profiles: [multi]
+    restart: unless-stopped
+    environment:
+      STACK_DIR: ${STACK_DIR:-/opt/exnfachstreamen}
+      PROVISION_TOKEN: ${PROVISION_TOKEN:-}
+    working_dir: ${STACK_DIR:-/opt/exnfachstreamen}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Same path as on the host, so ./data/... in the generated compose file
+      # resolves to the same folder for the Docker daemon.
+      - ${STACK_DIR:-/opt/exnfachstreamen}:${STACK_DIR:-/opt/exnfachstreamen}
 
   # Internal auth gate only: plain HTTP, no published ports, no certificates.
   # TLS ends at Cloudflare; cloudflared below is the only way in. Caddy stays

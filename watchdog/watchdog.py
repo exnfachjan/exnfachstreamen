@@ -1,32 +1,36 @@
-"""BRB failover watchdog - the "never drop again" logic.
+# Copyright (c) 2026 exnfachjan
+# Licensed under the Apache License 2.0 with the Commons Clause - see LICENSE
+# in the repository root. Selling this software is not permitted.
+"""BRB failover for one streamer's OBS.
 
-Polls the ingest container's sls stats endpoint to decide whether the
-phone's/encoder's ingest is genuinely alive (publisher present AND bitrate
-> 0 - sls recomputes that every second, so a stalled-but-connected input
-reads as dead within a couple of ticks), and drives OBS scene switching over
-obs-websocket:
+One watchdog runs per OBS instance (in multi-streamer mode: one per
+streamer). Each tick it asks sls whether the phone is really sending - a
+publisher exists AND its bitrate is above zero - and moves OBS between the
+streamer's live scenes and BRB:
 
-    <a live scene> --(ingest down >= DOWN_THRESHOLD_SEC)--> BRB
-    BRB --(ingest healthy >= UP_THRESHOLD_SEC)--> restart media source
-        --> back to the live scene you were on when it dropped
+    live scene --ingest dead for DOWN_THRESHOLD_SEC--> BRB
+    BRB --ingest healthy for UP_THRESHOLD_SEC--> restart Ingest --> live scene
 
-There can be several live scenes (different camera/PiP layouts), managed from
-the dashboard, which owns the list and writes it to the shared config file.
-They are interchangeable as far as failover is concerned: any of them means
-"on air". The one you were last on is remembered, so a BRB detour returns you
-to that layout rather than dumping you back on the default one - switching
-scenes mid-stream shouldn't be undone by a dropped connection.
+Rules that matter on a real stream:
 
-Also bootstraps the LIVE/BRB scenes and sources in OBS on startup (idempotent),
-so a fresh OBS container self-configures instead of relying on hand-written
-scene-collection JSON. Exposes its state as JSON on :8081 for the dashboard.
+* Several scenes can count as "live" (wide, PiP, chat overlay...). The one
+  you were on before the drop is the one you come back to.
+* A scene that is neither live nor BRB (starting soon, intermission) belongs
+  to the operator: the watchdog leaves it alone.
+* If the connection bounces (the last live stretch was shorter than
+  MIN_LIVE_DWELL_SEC), coming back needs three times the usual healthy time,
+  so viewers get a steady BRB instead of flicker.
+* The dashboard can pause switching (to build scenes while the phone is
+  off). Only an explicit `false` pauses it - a missing or broken config file
+  keeps the failsafe running.
 
-Fork note: this used to poll MediaMTX's `/v3/paths/get/{path}` (bytesReceived
-counter). The ingest container is now the streamserver-derived sls stack
-instead of MediaMTX - sls has no cumulative byte counter, only an
-instantaneous bitrate, so the health signal changed from "bytes still
-increasing" to "bitrate still nonzero". See ingest/conf/sls.conf for the
-matching idle_streams_timeout.
+The live-scene list and the pause switch are read from the dashboard's
+config file on every tick, not over HTTP: a restarting dashboard must never
+take the failsafe with it.
+
+On connect it also creates whatever the stack expects in OBS (scenes LIVE and
+BRB, the SRT Ingest source, BRB media/image sources), so a fresh OBS volume
+configures itself. State is served as JSON on :8081.
 """
 
 import json
@@ -38,441 +42,332 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import requests
-import obsws_python as obsws
+
+from obsws import Client, OBSError
 
 log = logging.getLogger("watchdog")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
+
+def env_float(name, default):
+    return float(os.environ.get(name, default))
+
+
 OBS_HOST = os.environ.get("OBS_HOST", "obs")
 OBS_PORT = int(os.environ.get("OBS_PORT", "4455"))
 OBS_PASSWORD = os.environ["OBS_WS_PASSWORD"]
-INGEST_STATS_URL = os.environ.get("INGEST_STATS_URL", "http://ingest:8080")
+STATS_URL = os.environ.get("INGEST_STATS_URL", "http://ingest:8080")
 PLAY_KEY = os.environ["PLAY_KEY"]
-# SRT receive latency OBS uses when reading from sls, in MICROseconds (ffmpeg's
-# libsrt unit). This hop is container-to-container on one host: no loss, no
-# jitter, nothing for a big buffer to absorb. It used to be 2000000 (2 s),
-# which added two full seconds of glass-to-glass delay for nothing. The
-# phone->server hop keeps its own, separately negotiated latency (set in the
-# phone app) - that one is where the network actually needs a buffer.
-# 200 ms matches sls's latency_min (ingest/conf/sls.conf); SRT uses the larger
-# of the two peers' values anyway, so going lower here changes nothing.
-INGEST_READ_LATENCY_MS = int(os.environ.get("INGEST_READ_LATENCY_MS", "200"))
-SRT_READ_URL = os.environ.get(
-    "SRT_READ_URL",
-    f"srt://ingest:4000?streamid={PLAY_KEY}&latency={INGEST_READ_LATENCY_MS * 1000}",
-)
-TICK_SEC = float(os.environ.get("TICK_SEC", "0.5"))
-DOWN_THRESHOLD = float(os.environ.get("DOWN_THRESHOLD_SEC", "1.5"))
-UP_THRESHOLD = float(os.environ.get("UP_THRESHOLD_SEC", "3.0"))
-MIN_LIVE_DWELL = float(os.environ.get("MIN_LIVE_DWELL_SEC", "5.0"))
-
-# The live scene that always exists. The dashboard can add more alongside it,
-# but this one is never removable - something has to be there to fall back to
-# if the config file is empty, unreadable, or half-written.
-SCENE_LIVE_DEFAULT = "LIVE"
-SCENE_BRB = "BRB"
-
-# OBS names the single scene of a newly created collection "Scene". Nothing in
-# this stack references it, but the dashboard renders every OBS scene as a
-# button, so it sits in the scene row looking like a control. Renamed once on
-# bootstrap to something that says what it is.
-SCENE_OBS_DEFAULT = "Scene"
-SCENE_STARTSCREEN = "Startscreen"
-
-# Written by the dashboard, read-only here (see docker-compose.yml). Kept as
-# a plain shared file rather than an HTTP call so that a dashboard restart
-# can never take the failsafe down with it.
 CONFIG_FILE = Path(os.environ.get("CONFIG_FILE", "/data/config.json"))
-SOURCE_INGEST = "Ingest"
-SOURCE_BRB_MEDIA = "BRB Media"
-SOURCE_BRB_IMAGE = "BRB Image"
-# Matches the OBS profile's Base/Output resolution - keep both in sync, or
-# the encoder downscales every single frame for nothing.
-#
-# 1080p here is a deliberate choice for this Hetzner box (i7-7700, 4c/8t),
-# not the upstream default. The 1280x720 this used to hold was sized for a
-# 2-OCPU Oracle Ampere instance, where software-rendered compositing at
-# 1080p pegged both cores even with nothing streaming. Compositing still
-# runs on llvmpipe here (LIBGL_ALWAYS_SOFTWARE=1 - docker-compose.igpu.yml
-# hands over the encoder only), so the cost scales with canvas pixels and
-# this roughly doubles it; on 8 threads that is affordable. Watch `uptime`
-# under load - see docs/setup-hetzner.md §8.
-CANVAS_W, CANVAS_H = 1920, 1080
 
-# Shared with the HTTP status server.
-state = {
-    "scene": "unknown",
-    # Every scene that counts as on air, and the one a BRB detour returns to.
-    "live_scenes": [],
-    "last_live_scene": None,
-    # False while the operator has paused automatic scene switching.
-    "failover_enabled": True,
-    "ingest_healthy": False,
-    "ingest_bitrate_kbps": 0,
-    "obs_connected": False,
-    "last_transition": None,
-    "transitions": 0,
-}
-state_lock = threading.Lock()
+# OBS reads the phone's stream back from sls over the compose network. That
+# hop has no loss and no jitter, so 200 ms (sls's latency_min) is plenty; the
+# phone->server hop negotiates its own, larger latency.
+READ_LATENCY_MS = int(os.environ.get("INGEST_READ_LATENCY_MS", "200"))
+SRT_URL = os.environ.get(
+    "SRT_READ_URL",
+    f"srt://ingest:4000?streamid={PLAY_KEY}&latency={READ_LATENCY_MS * 1000}",
+)
+
+TICK = env_float("TICK_SEC", 0.5)
+DOWN_AFTER = env_float("DOWN_THRESHOLD_SEC", 1.5)
+UP_AFTER = env_float("UP_THRESHOLD_SEC", 3.0)
+MIN_DWELL = env_float("MIN_LIVE_DWELL_SEC", 5.0)
+
+# Names shared with the dashboard (dashboard/stack.py) - change both or neither.
+LIVE = "LIVE"
+BRB = "BRB"
+INGEST = "Ingest"
+BRB_MEDIA = "BRB Media"
+BRB_IMAGE = "BRB Image"
+OBS_DEFAULT_SCENE, STARTSCREEN = "Scene", "Startscreen"
 
 
-def set_state(**kwargs):
-    with state_lock:
-        state.update(kwargs)
+# ------------------------------------------------------------------ state ---
+
+class Status:
+    """What the dashboard sees at :8081. Updated from the main loop only."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._d = {
+            "scene": "unknown", "live_scenes": [LIVE], "last_live_scene": None,
+            "failover_enabled": True, "ingest_healthy": False,
+            "ingest_bitrate_kbps": 0, "obs_connected": False,
+            "last_transition": None, "transitions": 0,
+        }
+
+    def set(self, **kw):
+        with self._lock:
+            self._d.update(kw)
+
+    def transition(self, scene):
+        with self._lock:
+            self._d["scene"] = scene
+            self._d["transitions"] += 1
+            self._d["last_transition"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+
+    def json(self):
+        with self._lock:
+            return json.dumps(self._d).encode()
 
 
-class StatusHandler(BaseHTTPRequestHandler):
-    def do_GET(self):
-        with state_lock:
-            body = json.dumps(state).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def log_message(self, *args):
-        pass
+status = Status()
 
 
-class IngestMonitor:
-    """Health = publisher present AND bitrate > 0 (sls updates it every 1s)."""
+def serve_status():
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = status.json()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
 
-    def healthy(self):
-        try:
-            r = requests.get(f"{INGEST_STATS_URL}/stats/{PLAY_KEY}", timeout=2)
-            if r.status_code != 200:
-                return False
-            info = r.json()
-            if info.get("status") != "ok":
-                return False
-            publisher = info.get("publisher")
-            if not isinstance(publisher, dict):
-                return False
-            bitrate = publisher.get("bitrate") or 0
-            set_state(ingest_bitrate_kbps=int(bitrate))
-            return bitrate > 0
-        except requests.RequestException:
-            return False
+        def log_message(self, *_):
+            pass
+
+    ThreadingHTTPServer(("0.0.0.0", 8081), Handler).serve_forever()
 
 
-def connect_obs():
-    while True:
-        try:
-            cl = obsws.ReqClient(
-                host=OBS_HOST, port=OBS_PORT, password=OBS_PASSWORD, timeout=5
-            )
-            set_state(obs_connected=True)
-            log.info("connected to obs-websocket at %s:%s", OBS_HOST, OBS_PORT)
-            return cl
-        except Exception as e:
-            set_state(obs_connected=False)
-            log.warning("obs not reachable yet (%s), retrying in 3s", e)
-            time.sleep(3)
+# ----------------------------------------------------------------- inputs ---
+
+def ingest_bitrate():
+    """Current publisher bitrate in kbps, 0 when there is no live publisher."""
+    try:
+        r = requests.get(f"{STATS_URL}/stats/{PLAY_KEY}", timeout=2)
+        info = r.json() if r.status_code == 200 else {}
+    except (requests.RequestException, ValueError):
+        return 0
+    pub = info.get("publisher") if info.get("status") == "ok" else None
+    return int(pub.get("bitrate") or 0) if isinstance(pub, dict) else 0
 
 
-def load_watch_config():
-    """(live_scenes, failover_enabled) as the dashboard currently has them.
-
-    Read fresh on every use rather than cached: edits in the dashboard have to
-    take effect without restarting the watchdog, and this is one small local
-    file read per tick.
-
-    Defensive on purpose, because this decides whether the failsafe runs at
-    all, and every failure mode here has to land on the safe side:
-
-    * A missing, unreadable or half-written file degrades to the default
-      scene with failover ON, rather than raising.
-    * SCENE_LIVE_DEFAULT is always present, so there is always somewhere to
-      return to.
-    * BRB is filtered out of the live scenes - a config entry naming BRB as
-      live would otherwise make the watchdog treat the BRB screen as being on
-      air and never switch back.
-    * Only an explicit `false` disables failover. Anything else - key absent,
-      null, a typo, a truncated write - leaves it enabled. Silently losing
-      the failsafe is far worse than an ignored toggle.
-    """
+def read_config():
+    """(live scenes, failover enabled), always landing on the safe side."""
     scenes, enabled = [], True
     try:
         cfg = json.loads(CONFIG_FILE.read_text())
-        raw = cfg.get("live_scenes")
-        if isinstance(raw, list):
-            scenes = [x for x in raw if isinstance(x, str) and x]
+        if isinstance(cfg.get("live_scenes"), list):
+            scenes = [s for s in cfg["live_scenes"] if isinstance(s, str) and s]
         enabled = cfg.get("failover_enabled") is not False
-    except (OSError, ValueError) as e:
-        log.debug("watch config unreadable (%s), falling back to defaults", e)
-    out = [x for x in scenes if x != SCENE_BRB]
-    if SCENE_LIVE_DEFAULT not in out:
-        out.insert(0, SCENE_LIVE_DEFAULT)
-    return out, enabled
+    except (OSError, ValueError):
+        pass
+    scenes = [s for s in scenes if s != BRB]   # BRB as "live" would never end
+    if LIVE not in scenes:
+        scenes.insert(0, LIVE)
+    return scenes, enabled
 
 
-def load_live_scenes():
-    return load_watch_config()[0]
+# -------------------------------------------------------------- OBS setup ---
 
-
-def stretch_to_canvas(cl, scene, source):
-    item_id = cl.get_scene_item_id(scene, source).scene_item_id
-    cl.set_scene_item_transform(
-        scene,
-        item_id,
-        {
-            "boundsType": "OBS_BOUNDS_SCALE_INNER",
-            "boundsAlignment": 0,
-            "boundsWidth": CANVAS_W,
-            "boundsHeight": CANVAS_H,
-            "positionX": 0,
-            "positionY": 0,
-        },
-    )
-
-
-def ensure_ingest_in(cl, scene):
-    """Put the shared Ingest source into a live scene if it isn't there yet.
-
-    One input, referenced from every live scene - not a copy per scene. That
-    matters: a second ffmpeg_source would open a second SRT session against
-    sls, which only serves one player per stream id, and the layouts would
-    drift out of sync with each other anyway.
-
-    The dashboard does this when it creates a scene; repeating it here covers
-    scenes added straight in the OBS UI and anything the dashboard failed
-    halfway through.
-    """
-    try:
-        cl.get_scene_item_id(scene, SOURCE_INGEST)
-        return False
-    except Exception:
-        cl.create_scene_item(scene, SOURCE_INGEST, True)
+def connect():
+    while True:
         try:
-            stretch_to_canvas(cl, scene, SOURCE_INGEST)
+            cl = Client(OBS_HOST, OBS_PORT, OBS_PASSWORD)
+            status.set(obs_connected=True)
+            log.info("connected to OBS at %s:%s", OBS_HOST, OBS_PORT)
+            return cl
         except Exception as e:
-            # Cosmetic only - the source is in the scene either way, and the
-            # user is free to re-position it for a PiP layout.
-            log.warning("could not fit %s into %s (%s)", SOURCE_INGEST, scene, e)
-        log.info("added %s to live scene %s", SOURCE_INGEST, scene)
+            status.set(obs_connected=False)
+            log.warning("OBS not reachable (%s), retrying", e)
+            time.sleep(3)
+
+
+def fit(cl, scene, source):
+    """Scale a source to fill the canvas, whatever resolution OBS runs at."""
+    v = cl.call("GetVideoSettings")
+    item = cl.call("GetSceneItemId", sceneName=scene, sourceName=source)["sceneItemId"]
+    cl.call("SetSceneItemTransform", sceneName=scene, sceneItemId=item,
+            sceneItemTransform={
+                "boundsType": "OBS_BOUNDS_SCALE_INNER", "boundsAlignment": 0,
+                "boundsWidth": v["baseWidth"], "boundsHeight": v["baseHeight"],
+                "positionX": 0, "positionY": 0,
+            })
+
+
+def has_item(cl, scene, source):
+    try:
+        cl.call("GetSceneItemId", sceneName=scene, sourceName=source)
         return True
+    except OBSError:
+        return False
 
 
-def ensure_scenes(cl, live_scenes=None):
-    """Idempotently create the live/BRB scenes and their sources."""
-    live_scenes = live_scenes or load_live_scenes()
-    existing = {s["sceneName"] for s in cl.get_scene_list().scenes}
+def wire_ingest(cl, scene):
+    """Reference the one shared Ingest input into a live scene.
 
-    # Self-limiting: after the rename there is no "Scene" left to match. Both
-    # guards matter - a scene the operator registered as live under either
-    # name is theirs, and renaming it would strand the dashboard's config on a
-    # name that no longer exists.
-    if (SCENE_OBS_DEFAULT in existing
-            and SCENE_STARTSCREEN not in existing
-            and SCENE_OBS_DEFAULT not in live_scenes):
-        cl.set_scene_name(SCENE_OBS_DEFAULT, SCENE_STARTSCREEN)
-        existing.discard(SCENE_OBS_DEFAULT)
-        existing.add(SCENE_STARTSCREEN)
-        log.info("renamed OBS's default scene %s -> %s",
-                 SCENE_OBS_DEFAULT, SCENE_STARTSCREEN)
+    Referenced, never duplicated: sls serves one player per stream id, so a
+    second SRT source would simply fail to connect.
+    """
+    if has_item(cl, scene, INGEST):
+        return
+    cl.call("CreateSceneItem", sceneName=scene, sourceName=INGEST, sceneItemEnabled=True)
+    try:
+        fit(cl, scene, INGEST)
+    except Exception as e:   # cosmetic; the operator may want a PiP anyway
+        log.warning("could not fit %s in %s (%s)", INGEST, scene, e)
+    log.info("wired %s into %s", INGEST, scene)
 
-    for scene in (*live_scenes, SCENE_BRB):
-        if scene not in existing:
-            cl.create_scene(scene)
-            log.info("created scene %s", scene)
 
-    def input_names():
-        return {i["inputName"] for i in cl.get_input_list().inputs}
+def bootstrap(cl, live_scenes):
+    scenes = {s["sceneName"] for s in cl.call("GetSceneList")["scenes"]}
 
-    if SOURCE_INGEST not in input_names():
-        cl.create_input(
-            SCENE_LIVE_DEFAULT,
-            SOURCE_INGEST,
-            "ffmpeg_source",
-            {
-                "input": SRT_READ_URL,
-                "is_local_file": False,
-                "buffering_mb": 2,
-                "reconnect_delay_sec": 1,
-                "restart_on_activate": False,
-                "clear_on_media_end": False,
-                "hw_decode": False,
-            },
-            True,
-        )
-        stretch_to_canvas(cl, SCENE_LIVE_DEFAULT, SOURCE_INGEST)
-        log.info("created ingest media source -> %s", SRT_READ_URL)
-    else:
-        # An existing obs_config volume keeps whatever URL the source was
-        # created with, so a changed SRT_READ_URL (e.g. the latency cut above)
-        # would otherwise only ever reach fresh installs. Compared first: this
-        # runs on every reconnect, and re-setting the input restarts it.
-        current = cl.get_input_settings(SOURCE_INGEST).input_settings
-        if current.get("input") != SRT_READ_URL:
-            cl.set_input_settings(SOURCE_INGEST, {"input": SRT_READ_URL}, True)
-            log.info("updated ingest media source -> %s", SRT_READ_URL)
+    # OBS seeds a new collection with "Scene", which would show up in the
+    # dashboard as a meaningless button. Renamed once, unless it is in use.
+    if OBS_DEFAULT_SCENE in scenes and STARTSCREEN not in scenes \
+            and OBS_DEFAULT_SCENE not in live_scenes:
+        cl.call("SetSceneName", sceneName=OBS_DEFAULT_SCENE, newSceneName=STARTSCREEN)
+        scenes = (scenes - {OBS_DEFAULT_SCENE}) | {STARTSCREEN}
 
-    if SOURCE_BRB_MEDIA not in input_names():
-        cl.create_input(
-            SCENE_BRB,
-            SOURCE_BRB_MEDIA,
-            "ffmpeg_source",
-            {"is_local_file": True, "local_file": "", "looping": True},
-            True,
-        )
-        stretch_to_canvas(cl, SCENE_BRB, SOURCE_BRB_MEDIA)
+    for name in (*live_scenes, BRB):
+        if name not in scenes:
+            cl.call("CreateScene", sceneName=name)
+            log.info("created scene %s", name)
 
-    if SOURCE_BRB_IMAGE not in input_names():
-        cl.create_input(
-            SCENE_BRB, SOURCE_BRB_IMAGE, "image_source", {"file": ""}, False
-        )
-        stretch_to_canvas(cl, SCENE_BRB, SOURCE_BRB_IMAGE)
+    inputs = {i["inputName"] for i in cl.call("GetInputList")["inputs"]}
+    if INGEST not in inputs:
+        cl.call("CreateInput", sceneName=LIVE, inputName=INGEST, inputKind="ffmpeg_source",
+                sceneItemEnabled=True, inputSettings={
+                    "input": SRT_URL, "is_local_file": False, "buffering_mb": 2,
+                    "reconnect_delay_sec": 1, "restart_on_activate": False,
+                    "clear_on_media_end": False, "hw_decode": False,
+                })
+        fit(cl, LIVE, INGEST)
+        log.info("created %s -> %s", INGEST, SRT_URL)
+    elif cl.call("GetInputSettings", inputName=INGEST)["inputSettings"].get("input") != SRT_URL:
+        # An old OBS volume keeps the URL it was created with. Compared first,
+        # because setting it restarts the source.
+        cl.call("SetInputSettings", inputName=INGEST, inputSettings={"input": SRT_URL},
+                overlay=True)
+        log.info("updated %s -> %s", INGEST, SRT_URL)
 
-    # Every live scene shows the same ingest; the default one got it via
-    # create_input above, the rest need it referenced in.
-    for scene in live_scenes:
-        ensure_ingest_in(cl, scene)
+    if BRB_MEDIA not in inputs:
+        cl.call("CreateInput", sceneName=BRB, inputName=BRB_MEDIA, inputKind="ffmpeg_source",
+                sceneItemEnabled=True,
+                inputSettings={"is_local_file": True, "local_file": "", "looping": True})
+        fit(cl, BRB, BRB_MEDIA)
+    if BRB_IMAGE not in inputs:
+        cl.call("CreateInput", sceneName=BRB, inputName=BRB_IMAGE, inputKind="image_source",
+                sceneItemEnabled=False, inputSettings={"file": ""})
+        fit(cl, BRB, BRB_IMAGE)
 
-    current = cl.get_current_program_scene().current_program_scene_name
-    if current not in (*live_scenes, SCENE_BRB):
-        cl.set_current_program_scene(SCENE_LIVE_DEFAULT)
-        current = SCENE_LIVE_DEFAULT
-    set_state(scene=current, live_scenes=live_scenes)
+    for name in live_scenes:
+        wire_ingest(cl, name)
+
+    current = cl.call("GetCurrentProgramScene")["currentProgramSceneName"]
+    if current not in (*live_scenes, BRB):
+        # Only right after a fresh start: a manual scene chosen later is respected.
+        cl.call("SetCurrentProgramScene", sceneName=LIVE)
+        current = LIVE
+    status.set(scene=current, live_scenes=live_scenes)
     return current
 
 
-def run():
-    threading.Thread(
-        target=ThreadingHTTPServer(("0.0.0.0", 8081), StatusHandler).serve_forever,
-        daemon=True,
-    ).start()
+# --------------------------------------------------------------- failover ---
 
-    monitor = IngestMonitor()
-    cl = connect_obs()
-    live_scenes, failover_on = load_watch_config()
-    set_state(failover_enabled=failover_on)
-    scene = ensure_scenes(cl, live_scenes)
+class Failover:
+    def __init__(self, cl):
+        self.cl = cl
+        self.live_scenes, self.enabled = read_config()
+        status.set(failover_enabled=self.enabled)
+        scene = bootstrap(cl, self.live_scenes)
+        # Seeded from what OBS shows, so a restart mid-stream keeps the layout.
+        self.return_to = scene if scene in self.live_scenes else LIVE
+        self.down_since = self.up_since = None
+        self.live_since = time.monotonic()
+        self.need_up = UP_AFTER
 
-    # Which live scene to come back to after a BRB detour. Seeded from
-    # whatever OBS is actually showing, so a watchdog restart mid-stream
-    # doesn't yank the operator back to the default layout.
-    last_live = scene if scene in live_scenes else SCENE_LIVE_DEFAULT
+    def reset_timers(self):
+        self.down_since = self.up_since = None
 
-    down_since = None
-    up_since = None
-    live_entered_at = time.monotonic()
-    # Anti-flap: if the last stint on air was shorter than MIN_LIVE_DWELL,
-    # the connection is bouncing - demand a longer stable period before the
-    # next return, so viewers see a steady BRB instead of strobing scenes.
-    # Measured across live scenes as a group; switching layouts by hand is
-    # not a reconnect and must not reset this.
-    required_up = UP_THRESHOLD
+    def reload_config(self):
+        scenes, enabled = read_config()
+        if scenes != self.live_scenes:
+            log.info("live scenes: %s -> %s", self.live_scenes, scenes)
+            for name in set(scenes) - set(self.live_scenes):
+                try:
+                    wire_ingest(self.cl, name)
+                except Exception as e:
+                    log.warning("could not prepare %s (%s)", name, e)
+            self.live_scenes = scenes
+            if self.return_to not in scenes:
+                self.return_to = LIVE
+            status.set(live_scenes=scenes)
+        if enabled != self.enabled:
+            log.warning("failover %s", "resumed" if enabled else "PAUSED from the dashboard")
+            self.enabled = enabled
+            status.set(failover_enabled=enabled)
 
-    while True:
-        time.sleep(TICK_SEC)
-        healthy = monitor.healthy()
+    def switch(self, scene):
+        self.cl.call("SetCurrentProgramScene", sceneName=scene)
+        status.transition(scene)
+
+    def tick(self, healthy, now):
+        self.reload_config()
+        scene = self.cl.call("GetCurrentProgramScene")["currentProgramSceneName"]
+        status.set(scene=scene, last_live_scene=self.return_to)
+
+        # Paused, or the operator is on a manual scene: hands off. Timers are
+        # dropped so nothing fires the instant control comes back.
+        if not self.enabled or (scene not in self.live_scenes and scene != BRB):
+            self.reset_timers()
+            return
+
+        if scene in self.live_scenes:
+            self.return_to = scene
+            self.up_since = None
+            if healthy:
+                self.down_since = None
+                return
+            self.down_since = self.down_since or now
+            if now - self.down_since >= DOWN_AFTER:
+                bouncing = now - self.live_since < MIN_DWELL
+                self.need_up = UP_AFTER * (3 if bouncing else 1)
+                log.warning("ingest down %.1fs -> BRB%s", now - self.down_since,
+                            " (connection bouncing)" if bouncing else "")
+                self.switch(BRB)
+                self.down_since = None
+            return
+
+        # On BRB.
+        self.down_since = None
         if not healthy:
-            set_state(ingest_bitrate_kbps=0)
-        set_state(ingest_healthy=healthy)
-        now = time.monotonic()
+            self.up_since = None
+            return
+        self.up_since = self.up_since or now
+        if now - self.up_since >= self.need_up:
+            target = self.return_to if self.return_to in self.live_scenes else LIVE
+            log.info("ingest healthy %.1fs -> restart %s, back to %s",
+                     now - self.up_since, INGEST, target)
+            # Reopen the SRT session so OBS latches onto the new publisher.
+            self.cl.call("TriggerMediaInputAction", inputName=INGEST,
+                         mediaAction="OBS_WEBSOCKET_MEDIA_INPUT_ACTION_RESTART")
+            time.sleep(1.0)
+            self.switch(target)
+            self.live_since = time.monotonic()
+            self.up_since = None
 
+
+def main():
+    threading.Thread(target=serve_status, daemon=True).start()
+    fo = Failover(connect())
+    while True:
+        time.sleep(TICK)
+        kbps = ingest_bitrate()
+        status.set(ingest_healthy=kbps > 0, ingest_bitrate_kbps=kbps)
         try:
-            # Pick up dashboard edits to the live-scene list without a
-            # restart, and give any newly added scene the ingest source.
-            new_live, now_on = load_watch_config()
-            if new_live != live_scenes:
-                log.info("live scenes changed: %s -> %s", live_scenes, new_live)
-                for name in new_live:
-                    if name not in live_scenes:
-                        try:
-                            ensure_ingest_in(cl, name)
-                        except Exception as e:
-                            log.warning("could not prepare live scene %s (%s)",
-                                        name, e)
-                live_scenes = new_live
-                if last_live not in live_scenes:
-                    # The scene we were going to return to just got deleted.
-                    last_live = SCENE_LIVE_DEFAULT
-                set_state(live_scenes=live_scenes)
-
-            scene = cl.get_current_program_scene().current_program_scene_name
-            set_state(scene=scene)
-
-            # Failover paused from the dashboard. Keep reporting health and
-            # the current scene - the dashboard stays useful - but touch
-            # nothing. Needed to build or edit a scene at all: with the
-            # ingest down (which it is whenever the phone isn't running) the
-            # watchdog otherwise drags the program scene back to BRB every
-            # couple of seconds, and you cannot place an overlay or an alert
-            # browser source on a scene that keeps disappearing.
-            if now_on != failover_on:
-                log.warning("failover %s", "resumed" if now_on else "PAUSED from dashboard")
-                failover_on = now_on
-                set_state(failover_enabled=failover_on)
-            if not failover_on:
-                # Drop the timers, so resuming starts from a clean slate
-                # instead of firing instantly on a threshold that quietly
-                # matured while switching was paused.
-                down_since = None
-                up_since = None
-                continue
-
-            # Respect manual control: if the user switched to some scene that
-            # isn't registered as live and isn't BRB (starting-soon,
-            # intermission, ...) from the dashboard or OBS, stand down until
-            # they come back.
-            if scene not in live_scenes and scene != SCENE_BRB:
-                down_since = None
-                up_since = None
-                continue
-
-            if scene in live_scenes:
-                # Remember the layout in use, so the trip back from BRB
-                # returns here rather than to the default live scene.
-                if scene != last_live:
-                    last_live = scene
-                    set_state(last_live_scene=last_live)
-                up_since = None
-                if healthy:
-                    down_since = None
-                else:
-                    down_since = down_since or now
-                    if now - down_since >= DOWN_THRESHOLD:
-                        log.warning("ingest down %.1fs -> switching to BRB",
-                                    now - down_since)
-                        flapping = now - live_entered_at < MIN_LIVE_DWELL
-                        required_up = UP_THRESHOLD * (3 if flapping else 1)
-                        cl.set_current_program_scene(SCENE_BRB)
-                        scene = SCENE_BRB
-                        set_state(scene=scene, transitions=state["transitions"] + 1,
-                                  last_transition=time.strftime("%Y-%m-%dT%H:%M:%S"))
-            else:  # BRB
-                down_since = None
-                if not healthy:
-                    up_since = None
-                else:
-                    up_since = up_since or now
-                    if now - up_since >= required_up:
-                        log.info("ingest healthy %.1fs -> restarting source, back to %s",
-                                 now - up_since, last_live)
-                        # Re-latch onto the fresh SRT publisher session.
-                        cl.trigger_media_input_action(
-                            SOURCE_INGEST,
-                            "OBS_WEBSOCKET_MEDIA_INPUT_ACTION_RESTART",
-                        )
-                        time.sleep(1.0)
-                        target = last_live if last_live in live_scenes \
-                            else SCENE_LIVE_DEFAULT
-                        cl.set_current_program_scene(target)
-                        scene = target
-                        live_entered_at = time.monotonic()
-                        up_since = None
-                        set_state(scene=scene, transitions=state["transitions"] + 1,
-                                  last_transition=time.strftime("%Y-%m-%dT%H:%M:%S"))
+            fo.tick(kbps > 0, time.monotonic())
         except Exception as e:
-            log.error("obs call failed (%s) - reconnecting", e)
-            set_state(obs_connected=False)
-            cl = connect_obs()
-            live_scenes, failover_on = load_watch_config()
-            set_state(failover_enabled=failover_on)
-            scene = ensure_scenes(cl, live_scenes)
+            log.error("OBS call failed (%s) - reconnecting", e)
+            status.set(obs_connected=False)
+            try:
+                fo.cl.close()
+            except Exception:
+                pass
+            fo = Failover(connect())
 
 
 if __name__ == "__main__":
-    run()
+    main()

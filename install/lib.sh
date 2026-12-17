@@ -110,10 +110,61 @@ ensure_tunnel_env() {
     fi
 }
 
+# ------------------------------------------------------------------ mode ---
+# single: one login (DASH_USER), one streamer - the classic setup.
+# multi:  several streamers, each with an own stream key, OBS, watchdog, BRB
+#         and Twitch list, plus team accounts with roles. Needs the
+#         provisioner service (compose profile "multi"), which holds the Docker
+#         socket to create per-streamer containers.
+#
+# Asked once and remembered in .env as STACK_MODE; MODE_OVERRIDE (install.sh
+# --mode) changes it. Existing installs from before this option default to
+# single, which is exactly what they were.
+ensure_mode_env() {
+    local mode
+    mode="${MODE_OVERRIDE:-$(env_get STACK_MODE)}"
+    if [ -z "$mode" ]; then
+        info "single = one login, one streamer."
+        info "multi  = several streamers (each its own OBS, ~1-2 GB RAM each)"
+        info "         and team accounts with roles (viewer / operator / owner)."
+        mode="$(ask 'Users - single or multi' single)"
+    fi
+    case "$mode" in
+        single|multi) ;;
+        *) die "mode must be single or multi" ;;
+    esac
+    env_set STACK_MODE "$mode"
+
+    if [ "$mode" = multi ]; then
+        [ -n "$(env_get PROVISION_TOKEN)" ] || env_set PROVISION_TOKEN "$(openssl rand -hex 24)"
+        env_set STACK_DIR "$PWD"
+        env_set COMPOSE_PROJECT_NAME exnfachstreamen
+        env_set COMPOSE_PROFILES multi
+        [ -f docker-compose.tenants.yml ] || printf '{"services": {}}\n' > docker-compose.tenants.yml
+    else
+        env_set COMPOSE_PROFILES ""
+    fi
+    sync_compose_file
+    ok "mode: $mode"
+}
+
+# Keep docker-compose.tenants.yml in COMPOSE_FILE exactly when in multi mode,
+# so a plain `docker compose up -d` (update.sh) manages every streamer's
+# containers too.
+sync_compose_file() {
+    local cur mode
+    cur="$(env_get COMPOSE_FILE)"; mode="$(env_get STACK_MODE)"
+    [ -n "$cur" ] || return 0
+    cur="$(printf '%s' "$cur" | tr ':' '\n' | grep -vx 'docker-compose.tenants.yml' | paste -sd: -)"
+    [ "$mode" = multi ] && cur="$cur:docker-compose.tenants.yml"
+    env_set COMPOSE_FILE "$cur"
+}
+
 # ----------------------------------------------------------- resolution ---
-# Canvas size lives in two tracked files that install.sh edits in place. Those
-# edits are local modifications as far as git is concerned, so update.sh reads
-# them out first, resets the files, pulls, and writes them back with this.
+# Canvas size lives in the OBS profile seed, a tracked file install.sh edits in
+# place. That edit is a local modification as far as git is concerned, so
+# update.sh reads it out first, resets the file, pulls, and writes it back.
+# (The watchdog asks OBS for the canvas size itself.)
 current_resolution() {
     sed -n 's/^BaseCY=\([0-9]*\).*/\1/p' obs/config/profile-basic.ini | head -1
 }
@@ -132,8 +183,7 @@ apply_resolution() {
                s/^OutputCX=.*/OutputCX=$cw/; s/^OutputCY=.*/OutputCY=$ch/;
                s/^FPSCommon=.*/FPSCommon=$fps/;
                s/^VBitrate=.*/VBitrate=$vb/" obs/config/profile-basic.ini
-    sed -i -E "s/^CANVAS_W, CANVAS_H = .*/CANVAS_W, CANVAS_H = $cw, $ch/" watchdog/watchdog.py
-    ok "${cw}x${ch}@${fps} @ ${vb} kbps, written to the OBS seed and the watchdog"
+    ok "${cw}x${ch}@${fps} @ ${vb} kbps, written to the OBS profile seed"
 }
 
 # nginx resolves the dashboard hostname for its on_publish callback once, at

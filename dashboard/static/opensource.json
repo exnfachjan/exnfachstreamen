@@ -1,0 +1,45 @@
+{
+  "project": {
+    "name": "exnfachstreamen",
+    "license_text": [
+      "Copyright (c) 2026 exnfachjan. The dashboard, watchdog, provisioner, installer and configuration are licensed under the Apache License 2.0 with the Commons Clause.",
+      "You may use, change and share it for free, including for streams you earn money with. You may not sell it: not as a product, not as paid hosting, and not as a paid service whose value comes mainly from this software.",
+      "The obs/ and ingest/ folders build and configure GPL- and AGPL-licensed programs and stay under GPL-3.0-or-later. The full texts are in LICENSE, obs/LICENSE and ingest/LICENSE; the list below is also in OPEN-SOURCE.md."
+    ]
+  },
+  "components": [
+    {"name": "OBS Studio", "use": "Scenes, compositing and encoding, one instance per streamer", "license": "GPL-2.0-or-later", "url": "https://github.com/obsproject/obs-studio"},
+    {"name": "obs-websocket", "use": "Remote control of OBS (built into OBS)", "license": "GPL-2.0-or-later", "url": "https://github.com/obsproject/obs-websocket"},
+    {"name": "Chromium Embedded Framework", "use": "Browser sources in OBS, the BRB clip player", "license": "BSD-3-Clause", "url": "https://github.com/chromiumembedded/cef"},
+    {"name": "KasmVNC", "use": "Virtual display and remote OBS in the browser", "license": "GPL-2.0", "url": "https://github.com/kasmtech/KasmVNC"},
+    {"name": "Sunshine", "use": "Optional Moonlight remote desktop (off by default)", "license": "GPL-3.0", "url": "https://github.com/LizardByte/Sunshine"},
+    {"name": "Openbox", "use": "Window manager for the OBS desktop", "license": "GPL-2.0", "url": "https://github.com/danakj/openbox"},
+    {"name": "Qt 6", "use": "OBS user interface toolkit", "license": "LGPL-3.0", "url": "https://www.qt.io/"},
+    {"name": "Mesa", "use": "Software OpenGL (llvmpipe) for OBS", "license": "MIT", "url": "https://mesa3d.org/"},
+    {"name": "PulseAudio", "use": "Audio server for OBS's mixer", "license": "LGPL-2.1-or-later", "url": "https://www.freedesktop.org/wiki/Software/PulseAudio/"},
+    {"name": "Intel Media Driver, libva", "use": "Hardware encoding on Intel GPUs", "license": "MIT, BSD-3-Clause", "url": "https://github.com/intel/media-driver"},
+    {"name": "FFmpeg", "use": "RTMP bridge, Twitch relays, clip conversion, OBS media sources", "license": "LGPL-2.1-or-later, GPL-2.0-or-later parts", "url": "https://ffmpeg.org/"},
+    {"name": "x264", "use": "H.264 software encoder", "license": "GPL-2.0-or-later", "url": "https://www.videolan.org/developers/x264.html"},
+    {"name": "srt-live-server (OpenIRL)", "use": "SRT ingest, stream keys, statistics", "license": "MIT", "url": "https://github.com/OpenIRL/srt-live-server"},
+    {"name": "srtla (OpenIRL)", "use": "Receiver for bonded SRTLA connections from the phone", "license": "AGPL-3.0", "url": "https://github.com/OpenIRL/srtla"},
+    {"name": "SRT (Haivision, OpenIRL fork)", "use": "Secure Reliable Transport library", "license": "MPL-2.0", "url": "https://github.com/OpenIRL/srt"},
+    {"name": "srtla-server-docker", "use": "Prebuilt sls and srtla_rec binaries", "license": "GPL-3.0", "url": "https://github.com/AlexanderWagnerDev/srtla-server-docker"},
+    {"name": "nginx", "use": "RTMP ingest and restream", "license": "BSD-2-Clause", "url": "https://nginx.org/"},
+    {"name": "nginx-rtmp-module", "use": "RTMP for nginx", "license": "BSD-2-Clause", "url": "https://github.com/arut/nginx-rtmp-module"},
+    {"name": "Supervisor", "use": "Process manager in the ingest container", "license": "BSD-style (Repoze)", "url": "https://github.com/Supervisor/supervisor"},
+    {"name": "Caddy", "use": "Login gate in front of the panel", "license": "Apache-2.0", "url": "https://github.com/caddyserver/caddy"},
+    {"name": "cloudflared", "use": "Cloudflare Tunnel to the panel", "license": "Apache-2.0", "url": "https://github.com/cloudflare/cloudflared"},
+    {"name": "Docker CLI, Docker Compose", "use": "Creating per-streamer containers (provisioner)", "license": "Apache-2.0", "url": "https://github.com/docker/compose"},
+    {"name": "Python", "use": "Dashboard, watchdog, provisioner", "license": "PSF-2.0", "url": "https://www.python.org/"},
+    {"name": "FastAPI", "use": "Dashboard web API", "license": "MIT", "url": "https://github.com/fastapi/fastapi"},
+    {"name": "Starlette", "use": "Web toolkit under FastAPI", "license": "BSD-3-Clause", "url": "https://github.com/Kludex/starlette"},
+    {"name": "Pydantic", "use": "Request validation", "license": "MIT", "url": "https://github.com/pydantic/pydantic"},
+    {"name": "Uvicorn", "use": "Dashboard web server", "license": "BSD-3-Clause", "url": "https://github.com/Kludex/uvicorn"},
+    {"name": "Requests", "use": "HTTP calls to sls and the watchdogs", "license": "Apache-2.0", "url": "https://github.com/psf/requests"},
+    {"name": "websocket-client", "use": "Connection to obs-websocket", "license": "Apache-2.0", "url": "https://github.com/websocket-client/websocket-client"},
+    {"name": "bcrypt", "use": "Password hashes", "license": "Apache-2.0", "url": "https://github.com/pyca/bcrypt"},
+    {"name": "python-multipart", "use": "BRB media uploads", "license": "Apache-2.0", "url": "https://github.com/Kludex/python-multipart"},
+    {"name": "yt-dlp", "use": "Listing and downloading your Twitch clips", "license": "Unlicense", "url": "https://github.com/yt-dlp/yt-dlp"},
+    {"name": "Alpine Linux, Debian, Ubuntu", "use": "Container base systems", "license": "various, per package", "url": "https://www.alpinelinux.org/"}
+  ]
+}

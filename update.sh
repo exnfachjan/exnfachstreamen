@@ -40,9 +40,10 @@ APP_USER="$(env_get APP_USER)"
 step "Code"
 BEFORE="$(g rev-parse --short HEAD 2>/dev/null || echo unknown)"
 if [ "$PULL" = 1 ]; then
-    # install.sh writes the canvas size into two tracked files. Remember it,
-    # put the files back to their committed state so the pull cannot conflict
-    # on them, and write it again afterwards.
+    # install.sh writes the canvas size into the OBS profile seed (older
+    # versions also into watchdog.py). Remember it, put the files back to
+    # their committed state so the pull cannot conflict on them, and write it
+    # again afterwards.
     RES="$(current_resolution)"
     g checkout -- obs/config/profile-basic.ini watchdog/watchdog.py
     if ! g diff --quiet || ! g diff --cached --quiet; then
@@ -67,6 +68,9 @@ fi
 # -------------------------------------------------------------------- env ---
 step "Configuration (.env)"
 ensure_tunnel_env
+# Installs from before the single/multi choice become "single" - unchanged.
+MODE_OVERRIDE="$(env_get STACK_MODE)"; MODE_OVERRIDE="${MODE_OVERRIDE:-single}"
+ensure_mode_env
 
 chown_app "$APP_USER"
 

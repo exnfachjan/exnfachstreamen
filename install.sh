@@ -12,6 +12,9 @@
 #   ./install.sh                    # detect the host, ask what it needs
 #   ./install.sh --profile hetzner  # force a profile
 #   ./install.sh --user NAME        # name of the app user
+#   ./install.sh --mode multi       # several streamers + team accounts
+#                                   # (single = one login; asked if not given,
+#                                   #  re-run with --mode to switch later)
 #   ./install.sh --yes              # accept every default, no prompts
 #   ./install.sh --skip-build       # configure but do not build or start
 #
@@ -24,7 +27,7 @@ set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 . install/lib.sh
 
-PROFILE=""; ASSUME_YES=0; SKIP_BUILD=0; REBOOT_REQUIRED=0; APP_USER=""
+PROFILE=""; ASSUME_YES=0; SKIP_BUILD=0; REBOOT_REQUIRED=0; APP_USER=""; MODE_OVERRIDE=""
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -32,9 +35,11 @@ while [ $# -gt 0 ]; do
         --profile=*) PROFILE="${1#*=}"; shift ;;
         --user) APP_USER="${2-}"; shift 2 ;;
         --user=*) APP_USER="${1#*=}"; shift ;;
+        --mode) MODE_OVERRIDE="${2-}"; shift 2 ;;
+        --mode=*) MODE_OVERRIDE="${1#*=}"; shift ;;
         --yes|-y) ASSUME_YES=1; shift ;;
         --skip-build) SKIP_BUILD=1; shift ;;
-        -h|--help) sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) die "unknown option: $1 (try --help)" ;;
     esac
 done
@@ -175,6 +180,10 @@ else
 fi
 ok "COMPOSE_FILE=$COMPOSE_FILES"
 
+# ------------------------------------------------------------------ mode ---
+step "Users"
+ensure_mode_env
+
 # ------------------------------------------------------------------- dns ---
 # Only the ingest hostname is checked: the panel hostname is a CNAME that the
 # tunnel creates itself and that resolves to Cloudflare, never to this box.
@@ -218,6 +227,9 @@ chown_app "$APP_USER"
 step "Done"
 docker compose ps --format 'table {{.Service}}\t{{.State}}\t{{.Status}}'
 printf '\n    Dashboard: %shttps://%s/%s\n' "$BLD" "$DOMAIN" "$RST"
+if [ "$(env_get STACK_MODE)" = multi ]; then
+    info "Multi mode: sign in as $(env_get DASH_USER), then Server -> add accounts and streamers."
+fi
 printf '    Ingest:    %s%s%s (UDP 5000/4001, TCP 1935)\n' "$BLD" "$INGEST_HOST" "$RST"
 info "Panel unreachable? The tunnel needs a Public Hostname in Zero Trust:"
 info "  $DOMAIN -> HTTP -> caddy:80     Check: docker compose logs cloudflared"

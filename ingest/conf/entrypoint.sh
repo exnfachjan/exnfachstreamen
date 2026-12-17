@@ -16,12 +16,13 @@ DB="$STATE/streams.db"
 mkdir -p "$STATE"
 chown sls:sls "$STATE" 2>/dev/null || true
 
-# The restream.d volume can come up empty (Docker's "seed from image"
-# behaviour only reliably fires for whichever container mounts it first,
-# and dashboard's image has nothing at that path) - nginx's `include` below
-# fails hard on a missing file, so make sure it exists no matter what.
+# restream.d holds one tenant-<id>.conf per streamer, written by the
+# dashboard. targets.conf is the pre-multi-streamer format (bare exec_push
+# lines meant for inside an application block); at server level it would
+# stop nginx from starting, so it goes. The dashboard rewrites main's file
+# from its own config on every start.
 mkdir -p /etc/nginx/restream.d
-[ -f /etc/nginx/restream.d/targets.conf ] || : > /etc/nginx/restream.d/targets.conf
+rm -f /etc/nginx/restream.d/targets.conf
 
 if [ ! -f "$DB" ]; then
     echo "[init] first start - creating sls database ..."
