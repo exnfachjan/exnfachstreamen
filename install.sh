@@ -190,19 +190,13 @@ ensure_mode_env
 # tunnel creates itself and that resolves to Cloudflare, never to this box.
 step "DNS (ingest)"
 MYIP="$(public_ipv4)"
-info "this server: ${MYIP:-unknown}"
-if have dig; then RESOLVED="$(dig +short A "$INGEST_HOST" @1.1.1.1 2>/dev/null | tail -1)"
-else RESOLVED="$(getent ahostsv4 "$INGEST_HOST" 2>/dev/null | awk '{print $1; exit}')"; fi
-info "$INGEST_HOST resolves to: ${RESOLVED:-nothing}"
-
-if [ -z "$RESOLVED" ]; then
-    warn "no A record yet - phones will not find the ingest until there is one."
-elif [ "$RESOLVED" != "$MYIP" ]; then
-    warn "the A record does not point at this server."
-    warn "On Cloudflare it must be DNS-only (grey cloud): the orange-cloud"
-    warn "proxy carries no UDP, which kills SRT and SRTLA."
+RESOLVED="$(resolve_a "$INGEST_HOST")"
+if [ -n "$MYIP" ] && [ "$RESOLVED" = "$MYIP" ]; then
+    ok "$INGEST_HOST -> $MYIP (this server)"
 else
-    ok "A record points here"
+    # Not right yet (or this is a re-run with a new server IP): show the
+    # record to create and offer to wait for it.
+    ingest_dns_help "$INGEST_HOST"
 fi
 
 # ----------------------------------------------------------------- build ---

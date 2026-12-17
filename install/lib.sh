@@ -198,7 +198,64 @@ have() { command -v "$1" >/dev/null 2>&1; }
 # record before Caddy ever talks to Let's Encrypt, because a wrong record there
 # costs an hour of rate-limit rather than an error message.
 public_ipv4() {
-    ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1
+    local ip
+    ip="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1)"
+    # Behind NAT (a VM at home, some clouds) the route source is a private
+    # address nobody outside can reach. Ask Cloudflare, which the stack
+    # depends on anyway, what address it sees instead.
+    case "$ip" in
+        ""|10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|100.6[4-9].*|100.[7-9][0-9].*|100.1[01][0-9].*|100.12[0-7].*)
+            ip="$(curl -4 -fsS --max-time 4 https://1.1.1.1/cdn-cgi/trace 2>/dev/null \
+                  | sed -n 's/^ip=//p')" || true ;;
+    esac
+    printf '%s' "$ip"
+}
+
+# What the ingest hostname resolves to right now, asked at Cloudflare's
+# resolver so a stale local cache does not lie.
+# Minimal Ubuntu has no dig, so DNS-over-HTTPS at 1.1.1.1 via curl comes
+# next. Always succeeds (prints nothing when unresolved): callers assign it
+# under set -e.
+resolve_a() {
+    local out=""
+    if have dig; then
+        out="$(dig +short A "$1" @1.1.1.1 2>/dev/null | grep -E '^[0-9.]+$' | tail -1)" || true
+    else
+        out="$(curl -fsS --max-time 4 -H 'accept: application/dns-json' \
+                 "https://1.1.1.1/dns-query?name=$1&type=A" 2>/dev/null \
+               | grep -oE '"data":"[0-9.]+"' | tail -1 | cut -d'"' -f4)" || true
+        [ -n "$out" ] || out="$(getent ahostsv4 "$1" 2>/dev/null | awk '{print $1; exit}')" || true
+    fi
+    printf '%s' "$out"
+}
+
+# Show the exact DNS record the ingest hostname needs, then offer to wait
+# until it resolves to this server - so the phone works on the first try.
+ingest_dns_help() {
+    local host="$1" myip got
+    myip="$(public_ipv4)"
+    [ -n "$myip" ] || { warn "could not find this server's public IPv4"; return 0; }
+    printf '\n    %sCreate this record at your DNS provider:%s\n\n' "$BLD" "$RST"
+    printf '      %sType%s     A\n'      "$DIM" "$RST"
+    printf '      %sName%s     %s%s%s\n' "$DIM" "$RST" "$BLD" "$host" "$RST"
+    printf '      %sValue%s    %s%s%s%s\n' "$DIM" "$RST" "$BLD$ACC" "$myip" "$RST" "  ${DIM}(this server)$RST"
+    printf '      %sProxy%s    DNS only - grey cloud on Cloudflare\n' "$DIM" "$RST"
+    printf '      %sTTL%s      Auto\n\n' "$DIM" "$RST"
+    info "${DIM}On Cloudflare the name field only needs the part before your domain.$RST"
+    info "${DIM}The orange cloud would block SRT/SRTLA: its proxy carries no UDP.$RST"
+
+    while :; do
+        got="$(resolve_a "$host")"
+        if [ "$got" = "$myip" ]; then ok "$host -> $myip"; return 0; fi
+        [ -n "$got" ] && warn "$host currently points at $got, not $myip" \
+                      || info "$host does not resolve yet"
+        # Unattended runs check once; waiting needs someone to set the record.
+        [ "${ASSUME_YES:-0}" = 1 ] && return 0
+        confirm "Set it now and press Enter to check again? (n = later)" y || {
+            skip "continuing - the phone cannot connect until the record is right"
+            return 0
+        }
+    done
 }
 
 # ---------------------------------------------------------------- .env ---
@@ -241,9 +298,11 @@ ensure_tunnel_env() {
     if [ -z "$cur" ] || [ "$cur" = ingest.example.com ]; then
         info "Phones need a separate DNS-only (grey cloud) hostname for SRT/SRTLA -"
         info "UDP does not go through the tunnel."
+        info "This server's address for that record: $BLD$ACC$(public_ipv4)$RST"
         cur="$(ask 'Ingest hostname (A record -> this server, grey cloud)' "ingest.$(env_get DOMAIN)")"
         env_set INGEST_HOST "$cur"
         ok "INGEST_HOST=$cur"
+        ingest_dns_help "$cur"
     else
         skip "INGEST_HOST=$cur"
     fi
