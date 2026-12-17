@@ -47,6 +47,8 @@ done
 need_root
 [ -f docker-compose.yml ] || die "run this from the repository root"
 
+banner "installer" "Questions first, then it builds on its own. Safe to run again."
+
 # ---------------------------------------------------------------- profile ---
 detect_profile() {
     # Hetzner's installimage leaves two unmistakable fingerprints. Detecting
@@ -96,9 +98,8 @@ step "Docker"
 if have docker && docker compose version >/dev/null 2>&1; then
     skip "already installed: $(docker --version | cut -d, -f1)"
 else
-    info "installing from get.docker.com"
     curl -fsSL https://get.docker.com -o /tmp/get-docker.sh
-    sh /tmp/get-docker.sh >/dev/null
+    run_long docker "Installing Docker from get.docker.com" "$(times_get docker || true)" sh /tmp/get-docker.sh
     rm -f /tmp/get-docker.sh
     ok "installed: $(docker --version | cut -d, -f1)"
 fi
@@ -214,9 +215,14 @@ if [ "$SKIP_BUILD" = 1 ]; then
 fi
 
 step "Build"
+BUILD_EST="$(build_estimate)"
+info "No more questions from here - it finishes on its own."
 info "OBS is compiled from source and CEF is a ~300 MB download."
-info "Expect roughly 10-25 minutes on a first run, less on a rebuild."
-docker compose build
+if [ -z "${TMUX:-}${STY:-}" ] && [ "$BUILD_EST" -gt 300 ]; then
+    info "${DIM}If the SSH connection drops the build stops with it. Just run"
+    info "./install.sh again: Docker keeps every finished layer.$RST"
+fi
+BUILDKIT_PROGRESS=plain run_long build "Building the images" "$BUILD_EST" docker compose build
 
 step "Start"
 docker compose up -d --remove-orphans
@@ -225,11 +231,16 @@ restart_ingest_after_up
 chown_app "$APP_USER"
 
 step "Done"
-docker compose ps --format 'table {{.Service}}\t{{.State}}\t{{.Status}}'
-printf '\n    Dashboard: %shttps://%s/%s\n' "$BLD" "$DOMAIN" "$RST"
+docker compose ps --format 'table {{.Service}}\t{{.State}}\t{{.Status}}' | sed 's/^/    /'
 if [ "$(env_get STACK_MODE)" = multi ]; then
-    info "Multi mode: sign in as $(env_get DASH_USER), then Server -> add accounts and streamers."
+    NEXT="sign in as $(env_get DASH_USER), then Server -> add accounts and streamers"
+else
+    NEXT="sign in as $(env_get DASH_USER) with the dashboard password"
 fi
-printf '    Ingest:    %s%s%s (UDP 5000/4001, TCP 1935)\n' "$BLD" "$INGEST_HOST" "$RST"
+summary_box "Installed in $(fmt_dur $(( $(date +%s) - UI_T0 )))" \
+    "Dashboard" "$BLD$ACC""https://$DOMAIN/$RST" \
+    "Ingest" "$BLD$INGEST_HOST$RST  ${DIM}UDP 5000/4001, TCP 1935$RST" \
+    "Next" "$NEXT" \
+    "Update" "./update.sh"
 info "Panel unreachable? The tunnel needs a Public Hostname in Zero Trust:"
 info "  $DOMAIN -> HTTP -> caddy:80     Check: docker compose logs cloudflared"

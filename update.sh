@@ -29,6 +29,8 @@ done
 
 need_root
 [ -f docker-compose.yml ] || die "run this from the repository root"
+
+banner "update" "Keeps .env, data/ and every volume. A live stream drops briefly at the restart."
 [ -f .env ] || die "no .env - this is not installed yet; run ./install.sh"
 have docker || die "docker not found"
 
@@ -77,8 +79,7 @@ chown_app "$APP_USER"
 # ----------------------------------------------------------------- images ---
 step "Images"
 docker compose pull --ignore-buildable 2>/dev/null || docker compose pull caddy cloudflared
-docker compose build
-ok "images up to date"
+BUILDKIT_PROGRESS=plain run_long build "Building the images" "$(build_estimate)" docker compose build
 
 # ------------------------------------------------------------------ start ---
 step "Restart"
@@ -97,4 +98,5 @@ step "Cleanup"
 docker image prune -f >/dev/null && ok "removed dangling images"
 
 step "Done"
-docker compose ps --format 'table {{.Service}}\t{{.State}}\t{{.Status}}'
+docker compose ps --format 'table {{.Service}}\t{{.State}}\t{{.Status}}' | sed 's/^/    /'
+ok "updated in $(fmt_dur $(( $(date +%s) - UI_T0 )))"
