@@ -22,6 +22,8 @@ chown sls:sls "$STATE" 2>/dev/null || true
 # stop nginx from starting, so it goes. The dashboard rewrites main's file
 # from its own config on every start.
 mkdir -p /etc/nginx/restream.d
+# ffmpeg relay logs, on the host under data/logs for the live log.
+mkdir -p /var/log/exnfach
 rm -f /etc/nginx/restream.d/targets.conf
 
 if [ ! -f "$DB" ]; then

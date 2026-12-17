@@ -328,7 +328,7 @@ def write_restream(t, channels):
         lines.append(
             "    exec_push /usr/local/bin/push-to-rtmp.sh $name "
             f"{shlex.quote(TWITCH_HOST)} {shlex.quote(TWITCH_APP)} {c['key']} $app "
-            f">>/tmp/ffmpeg-restream-{t.id}-{c['id']}.log 2>&1;")
+            f">>/var/log/exnfach/restream-{t.id}-{c['id']}.log 2>&1;")
     lines.append("}")
     atomic_write(RESTREAM_DIR / f"tenant-{t.id}.conf", "\n".join(lines) + "\n")
 

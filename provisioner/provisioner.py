@@ -78,11 +78,13 @@ def render(tenants):
                 "OBS_PREVIEW": "${OBS_PREVIEW:-0}",
                 "OBS_ENCODER": "${OBS_ENCODER:-auto}",
             },
-            "volumes": [f"obs_config_{tid}:/config", f"./data/tenants/{tid}/media:/media"],
+            "volumes": [f"obs_config_{tid}:/config", f"./data/tenants/{tid}/media:/media",
+                        f"./data/logs/obs-{tid}:/config/.config/obs-studio/logs"],
             "depends_on": ["ingest"],
         }
         if igpu:
             obs["devices"] = ["/dev/dri:/dev/dri"]
+            obs["environment"]["LIBVA_DRIVER_NAME"] = "${LIBVA_DRIVER_NAME:-i965}"
         services[f"obs-{tid}"] = obs
         services[f"watchdog-{tid}"] = {
             "image": WATCHDOG_IMAGE,
@@ -92,8 +94,9 @@ def render(tenants):
                 "OBS_WS_PASSWORD": "${OBS_WS_PASSWORD}",
                 "INGEST_STATS_URL": "http://ingest:8080",
                 "PLAY_KEY": rec["play_key"],
+                "WATCHDOG_LOG": f"/logs/watchdog-{tid}.log",
             },
-            "volumes": [f"./data/tenants/{tid}/config:/data:ro"],
+            "volumes": [f"./data/tenants/{tid}/config:/data:ro", "./data/logs:/logs"],
             "depends_on": [f"obs-{tid}"],
         }
         volumes[f"obs_config_{tid}"] = {}

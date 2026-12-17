@@ -47,6 +47,15 @@ from obsws import Client, OBSError
 
 log = logging.getLogger("watchdog")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+# Also into a file the dashboard's live log tails (data/logs on the host).
+if os.environ.get("WATCHDOG_LOG"):
+    from logging.handlers import RotatingFileHandler
+    try:
+        _fh = RotatingFileHandler(os.environ["WATCHDOG_LOG"], maxBytes=1_000_000, backupCount=1)
+        _fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+        logging.getLogger().addHandler(_fh)
+    except OSError as e:
+        log.warning("no log file %s (%s)", os.environ["WATCHDOG_LOG"], e)
 
 
 def env_float(name, default):

@@ -110,7 +110,8 @@ function route() {
   S.view = VIEWS.includes(view) ? view : 'control';
   if (!viewAllowed(S.view)) S.view = 'control';
   if (location.hash !== href(S.view)) history.replaceState(null, '', href(S.view));
-  if (changed) { S.samples = []; S.status = null; S.conn = null; S.keyShown = false; S.playerFilled = false; }
+  if (changed) { S.samples = []; S.status = null; S.conn = null; S.keyShown = false; S.playerFilled = false;
+                 S.logSeq = 0; $('log-body').replaceChildren(); $('log-stats').replaceChildren(); }
   render();
 }
 
@@ -191,7 +192,41 @@ async function refreshOverview() {
 
 function setLamp(n, cls) { n.className = n.className.replace(/\b(live|brb)\b/g, '').trim() + (cls ? ' ' + cls : ''); }
 
-async function loadControl() { await pollStatus(); }
+async function loadControl() { await pollStatus(); pollLog(); }
+
+// ------------------------------------------------------------- live log ---
+
+const LOG_MAX = 600;
+const clock = ts => new Date(ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+async function pollLog() {
+  if (S.view !== 'control' || !can('operator') || S.logBusy) return;
+  S.logBusy = true;
+  try {
+    const r = await tapi('GET', `/log?since=${S.logSeq || 0}`);
+    const body = $('log-body');
+    if (r.seq < (S.logSeq || 0)) { body.replaceChildren(); S.logSeq = 0; }   // dashboard restarted
+    S.logSeq = r.seq;
+    const stick = body.scrollHeight - body.scrollTop - body.clientHeight < 32;
+    body.querySelector('.empty')?.remove();
+    body.append(...r.lines.map(l => el('div', { class: `log-line ${l.level} ${l.src === 'panel' ? 'panel' : ''}` },
+      el('span', { class: 't', text: clock(l.ts) }),
+      el('span', { class: 's', text: l.src, title: l.src }),
+      el('span', { class: 'x', text: l.text }))));
+    while (body.childElementCount > LOG_MAX) body.firstElementChild.remove();
+    if (!body.childElementCount) body.append(el('div', { class: 'empty', text: 'Nothing yet. Lines appear here as they happen' }));
+    if (stick || r.lines.length === body.childElementCount) body.scrollTop = body.scrollHeight;
+
+    // ffmpeg's running status, only while it is fresh (stream on).
+    const now = Date.now() / 1000;
+    $('log-stats').replaceChildren(...Object.entries(r.stats).filter(([, v]) => now - v.ts < 10).map(([src, v]) => {
+      const m = /speed (\d+(?:\.\d+)?)x/.exec(v.text), slow = m && parseFloat(m[1]) < 0.95;
+      return el('div', { class: 'st' + (slow ? ' bad' : ''), title: slow ? 'Below 1.0x: this hop runs slower than real time and viewers buffer' : '' },
+        el('span', { class: 's', text: src }), el('span', { class: 'v', text: v.text }));
+    }));
+  } catch { /* the next poll tries again */ } finally { S.logBusy = false; }
+}
+$('log-clear').onclick = () => $('log-body').replaceChildren(el('div', { class: 'empty', text: 'Cleared. New lines appear here' }));
 
 async function pollStatus() {
   if (!S.tid) return;
@@ -364,7 +399,13 @@ $('live-scene-add').onclick = () => {
     .then(() => { $('live-scene-name').value = ''; toast(`${name} added, arrange it in OBS`); pollStatus(); })
     .catch(fail);
 };
-$('start').onclick = () => tapi('POST', '/stream/start').then(() => { toast('Stream started'); pollStatus(); }).catch(fail);
+$('start').onclick = () => {
+  // The server waits until OBS really streams (up to 8 s) or reports why not.
+  const b = $('start'), label = b.lastChild.textContent;
+  b.disabled = true; b.lastChild.textContent = 'Starting…';
+  tapi('POST', '/stream/start').then(() => toast('Stream started')).catch(fail)
+    .finally(() => { b.disabled = false; b.lastChild.textContent = label; pollStatus(); pollLog(); });
+};
 $('stop').onclick = () => {
   if (confirm('Stop the stream?')) tapi('POST', '/stream/stop').then(() => { toast('Stream stopped'); pollStatus(); }).catch(fail);
 };
@@ -663,7 +704,7 @@ addEventListener('hashchange', route);
 reloadMe().then(() => {
   // Every view: the tally lamps in the sidebar/top bar and the uplink history
   // stay current wherever you are.
-  setInterval(() => { if (!document.hidden) pollStatus(); }, 2000);
+  setInterval(() => { if (!document.hidden) { pollStatus(); pollLog(); } }, 2000);
   setInterval(() => { if (S.view === 'brb' && !document.hidden) loadBrb(); }, 5000);
   setInterval(() => { if (!document.hidden) refreshOverview(); }, 10000);
 }).catch(() => {});

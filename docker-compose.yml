@@ -9,6 +9,8 @@ services:
     volumes:
       - sls_state:/var/lib/sls
       - restream_targets:/etc/nginx/restream.d
+      # ffmpeg relay logs (camera bridge, Twitch), read by the live log.
+      - ./data/logs:/var/log/exnfach
     ports:
       - "5000:5000/udp"   # SRTLA publish (bonded)
       - "4001:4001/udp"   # SRT publish (direct)
@@ -37,6 +39,8 @@ services:
     volumes:
       - obs_config:/config
       - ./data/media:/media
+      # OBS's own log, read by the dashboard's live log.
+      - ./data/logs/obs-main:/config/.config/obs-studio/logs
     networks:
       default:
         # Every streamer's OBS is reachable as obs-<id>; main included.
@@ -74,11 +78,13 @@ services:
       DOWN_THRESHOLD_SEC: "1.5"
       UP_THRESHOLD_SEC: "3.0"
       MIN_LIVE_DWELL_SEC: "5.0"
+      WATCHDOG_LOG: /logs/watchdog-main.log
     volumes:
       # Read-only view of the dashboard's config, for the live-scene list it
       # owns. A file rather than an HTTP call on purpose: the failsafe must
       # keep working while the dashboard is restarting or broken.
       - ./data/config:/data:ro
+      - ./data/logs:/logs
     networks:
       default:
         aliases: [watchdog-main]

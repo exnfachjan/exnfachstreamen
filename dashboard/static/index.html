@@ -72,6 +72,7 @@
         <div><h1 id="control-title">Control room</h1><div class="sub" id="control-sub">Scenes, failover and the camera's uplink</div></div>
       </div>
 
+      <div class="control-grid">
       <div class="stack">
         <div class="card">
           <div class="onair">
@@ -130,6 +131,16 @@
             <button id="live-scene-add">Add live scene</button>
           </div>
         </div>
+      </div>
+
+      <aside class="card livelog" data-need="operator" aria-label="Live log">
+        <div class="log-head">
+          <div><h2>Live log</h2><div class="sub">OBS, Auto-BRB, the Twitch relay and the camera, as it happens</div></div>
+          <button class="btn-sm btn-quiet" id="log-clear">Clear</button>
+        </div>
+        <div class="log-stats" id="log-stats"></div>
+        <div class="log-body" id="log-body" role="log" aria-live="off"></div>
+      </aside>
       </div>
     </section>
 

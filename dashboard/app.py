@@ -30,6 +30,7 @@ from pydantic import BaseModel
 
 import accounts
 import clips
+import livelog
 import overlays
 import stack
 from obsws import OBSError
@@ -142,6 +143,7 @@ def boot():
         prepare(t)
         wire_obs_async(t.id)
     threading.Thread(target=clips.loop, daemon=True).start()
+    livelog.start()
 
 
 # ------------------------------------------------------------------- auth ---
@@ -327,8 +329,26 @@ def stream(tid: str, action: str, request: Request):
     _, t = guard(request, tid, "operator")
     if action not in ("start", "stop"):
         bad("unknown action", 404)
-    stack.obs(t, lambda cl: cl.call("StartStream" if action == "start" else "StopStream"))
-    return {"ok": True}
+    user = current_user(request)
+    if action == "stop":
+        stack.obs(t, lambda cl: cl.call("StopStream"))
+        livelog.event(t, f"{user} stopped the stream")
+        return {"ok": True}
+
+    livelog.event(t, f"{user} started the stream")
+    stack.obs(t, lambda cl: cl.call("StartStream"))
+    # StartStream only says OBS accepted the request; whether the output
+    # really runs (encoder opened, RTMP connected) shows a moment later.
+    for _ in range(16):
+        time.sleep(0.5)
+        try:
+            if stack.obs(t, lambda cl: cl.call("GetStreamStatus"))["outputActive"]:
+                livelog.event(t, "OBS is streaming")
+                return {"ok": True}
+        except Exception:
+            pass
+    livelog.event(t, "OBS did not start streaming within 8 s - see the OBS lines above", "err")
+    bad("OBS did not start the stream. The live log shows why.", 502)
 
 
 class Name(BaseModel):
@@ -339,6 +359,7 @@ class Name(BaseModel):
 def set_scene(tid: str, body: Name, request: Request):
     _, t = guard(request, tid, "operator")
     stack.obs(t, lambda cl: cl.call("SetCurrentProgramScene", sceneName=body.name))
+    livelog.event(t, f"{current_user(request)} switched to {body.name}")
     return {"ok": True}
 
 
@@ -352,6 +373,8 @@ def set_failover(tid: str, body: Toggle, request: Request):
     reads the file and a dashboard restart must not silently flip it."""
     _, t = guard(request, tid, "operator")
     stack.update_config(t, lambda c: c.__setitem__("failover_enabled", body.enabled))
+    livelog.event(t, f"{current_user(request)} {'resumed' if body.enabled else 'paused'} Auto-BRB",
+                  None if body.enabled else "warn")
     return {"ok": True, "failover_enabled": body.enabled}
 
 
@@ -461,6 +484,15 @@ def remove_twitch(tid: str, cid: str, request: Request):
             bad("no such channel", 404)
         stack.write_restream(t, cfg["twitch_channels"])
     return {"ok": True}
+
+
+# ------------------------------------------------------------- live log ---
+
+@app.get("/api/t/{tid}/log")
+def live_log(tid: str, request: Request, since: int = 0):
+    _, t = guard(request, tid, "operator")
+    seq, lines, stats = livelog.feed(t.id).since(since)
+    return {"seq": seq, "lines": lines, "stats": stats}
 
 
 # --------------------------------------------------------------- alerts ---

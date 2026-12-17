@@ -9,7 +9,7 @@ WORKDIR /app
 COPY dashboard/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY shared/obsws.py dashboard/app.py dashboard/stack.py dashboard/accounts.py dashboard/clips.py \
-     dashboard/overlays.py ./
+     dashboard/overlays.py dashboard/livelog.py ./
 COPY dashboard/static/ static/
 EXPOSE 8000
 CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000"]
