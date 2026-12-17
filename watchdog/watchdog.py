@@ -367,6 +367,31 @@ class Failover:
         self.live_since = time.monotonic()
         self.need_up = UP_AFTER
         self.ensured_at = time.monotonic()
+        self.perf_prev = None
+
+    def perf(self):
+        """OBS's own frame counters into the log, every ENSURE_EVERY seconds
+        while streaming: the live log then says whether frames are lost in
+        drawing (render lag) or in the encoder (encoding lag), and at what
+        frame rate OBS really runs."""
+        st = self.cl.call("GetStats")
+        if not self.cl.call("GetStreamStatus").get("outputActive"):
+            self.perf_prev = None
+            return
+        v = self.cl.call("GetVideoSettings")
+        target = v["fpsNumerator"] / max(1, v["fpsDenominator"])
+        cur = (st["renderSkippedFrames"], st["renderTotalFrames"],
+               st["outputSkippedFrames"], st["outputTotalFrames"])
+        prev, self.perf_prev = self.perf_prev, cur
+        if prev is None:
+            return
+        rs, rt, es, et = (c - p for c, p in zip(cur, prev))
+        fps = st["activeFps"]
+        bad = fps < target * 0.95 or rs > 0 or es > 0
+        (log.warning if bad else log.info)(
+            "obs perf: %.1f of %.0f fps, frame drawn in %.1f ms, "
+            "render lag %d of %d frames, encoding lag %d of %d frames, obs cpu %.0f%%",
+            fps, target, st["averageFrameRenderTime"], rs, rt, es, et, st["cpuUsage"])
 
     def reset_timers(self):
         self.down_since = self.up_since = None
@@ -405,6 +430,10 @@ class Failover:
                 ensure_alerts(self.cl)
             except OBSError as e:
                 log.warning("could not nest %s (%s)", ALERTS, e)
+            try:
+                self.perf()
+            except (OBSError, KeyError) as e:
+                log.debug("no stats (%s)", e)
         scene = self.cl.call("GetCurrentProgramScene")["currentProgramSceneName"]
         status.set(scene=scene, last_live_scene=self.return_to)
 

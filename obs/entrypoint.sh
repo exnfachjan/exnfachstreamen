@@ -215,6 +215,12 @@ start_x() {
 }
 gl_renderer() { timeout 10 glxinfo -B 2>/dev/null | sed -n 's/^OpenGL renderer string: //p'; }
 
+# A virtual display has no real vertical blank. With GPU OpenGL every buffer
+# swap would wait for the fake one KasmVNC's X server reports, and OBS's
+# render loop - which also produces the stream's frames - drops to ~10 fps.
+# OBS paces its frames itself; swaps must not wait.
+export vblank_mode=0 __GL_SYNC_TO_VBLANK=0
+
 RENDER=software
 if [ "${OBS_RENDER:-auto}" != software ] && [ -e /dev/dri/renderD128 ]; then
     unset LIBGL_ALWAYS_SOFTWARE
