@@ -66,6 +66,7 @@ SOURCE_BRB_MEDIA = "BRB Media"
 SOURCE_BRB_IMAGE = "BRB Image"
 SOURCE_BRB_PLAYER = "BRB Player"
 SCENE_TESTBILD = "Testbild"   # created and kept by the watchdog
+SCENE_ALERTS = "Alerts"       # browser overlays; nested into every scene by the watchdog
 
 TWITCH_HOST, TWITCH_APP = "live.twitch.tv", "app"
 
@@ -259,7 +260,7 @@ def load_config(t):
     p = raw.get("brb_player") if isinstance(raw.get("brb_player"), dict) else {}
     words = lambda v: [w for w in (v or []) if isinstance(w, str)][:30]
     live = [s for s in raw.get("live_scenes") or [] if isinstance(s, str) and s
-            and s not in (SCENE_BRB, SCENE_LIVE, SCENE_TESTBILD)]
+            and s not in (SCENE_BRB, SCENE_LIVE, SCENE_TESTBILD, SCENE_ALERTS)]
     try:
         volume = max(0, min(100, int(p.get("volume", 60))))
     except (TypeError, ValueError):
@@ -282,6 +283,10 @@ def load_config(t):
             "shuffle": bool(p.get("shuffle", True)),
             "volume": volume,
         },
+        "overlays": [{"id": o["id"], "name": o["name"], "url": o["url"],
+                      "enabled": o.get("enabled") is not False}
+                     for o in raw.get("overlays") or []
+                     if isinstance(o, dict) and {"id", "name", "url"} <= o.keys()],
         # LIVE is the floor the watchdog falls back to: always present, first.
         "live_scenes": [SCENE_LIVE] + live,
         # Only an explicit false pauses failover (same rule as the watchdog).

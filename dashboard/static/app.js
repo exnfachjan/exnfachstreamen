@@ -7,7 +7,7 @@
 
 const $ = id => document.getElementById(id);
 const RANK = { viewer: 1, operator: 2, owner: 3, admin: 4 };
-const VIEWS = ['control', 'outputs', 'brb', 'team', 'admin', 'account', 'about', 'more'];
+const VIEWS = ['control', 'outputs', 'brb', 'alerts', 'team', 'admin', 'account', 'about', 'more'];
 
 const S = {
   me: null,          // /api/me
@@ -115,7 +115,7 @@ function route() {
 }
 
 function viewAllowed(v) {
-  if (v === 'outputs') return can('operator');
+  if (v === 'outputs' || v === 'alerts') return can('operator');
   if (v === 'team') return S.me.mode === 'multi' && can('owner');
   if (v === 'admin') return S.me.mode === 'multi' && S.me.admin;
   return true;
@@ -129,7 +129,7 @@ function render() {
   });
   // "More" tab stays lit for the views it holds.
   const more = document.querySelector('.tabbar [data-view=more]');
-  if (['team', 'admin', 'account', 'about'].includes(S.view)) more.setAttribute('aria-current', 'page');
+  if (['alerts', 'team', 'admin', 'account', 'about'].includes(S.view)) more.setAttribute('aria-current', 'page');
 
   document.querySelectorAll('[data-need]').forEach(n => { n.hidden = !can(n.dataset.need); });
   document.querySelectorAll('[data-mode=multi]').forEach(n => { if (S.me.mode !== 'multi') n.hidden = true; });
@@ -148,7 +148,7 @@ function render() {
     ? `Control room · your role: ${S.role}` : 'Scenes, failover and the phone\'s uplink';
   $('team-sub').textContent = `Who can work on ${t.name}`;
 
-  ({ control: loadControl, outputs: loadOutputs, brb: loadBrb, team: loadTeam,
+  ({ control: loadControl, outputs: loadOutputs, brb: loadBrb, alerts: loadAlerts, team: loadTeam,
      admin: loadAdmin, account: loadAccount, about: loadAbout, more: renderMore }[S.view] || (() => {}))();
 }
 
@@ -312,7 +312,8 @@ function renderScenes(s) {
   const box = $('scenes');
   if (!s.scenes) { box.replaceChildren(el('div', { class: 'empty', text: 'Waiting for OBS' })); return; }
   const live = s.live_scenes || [];
-  box.replaceChildren(...s.scenes.all.map(name => {
+  // Alerts is a container nested into every scene, not something to cut to.
+  box.replaceChildren(...s.scenes.all.filter(n => n !== 'Alerts').map(name => {
     const on = name === s.scenes.current, isLive = live.includes(name);
     return el('button', {
       class: 'scene' + (on ? ' on' : ''), disabled: !can('operator'),
@@ -408,6 +409,41 @@ $('channel-add').onclick = () => {
   if (!name || !key) return toast('Label and stream key are both needed', true);
   tapi('POST', '/twitch', { name, key })
     .then(() => { $('channel-name').value = ''; $('channel-key').value = ''; toast(`${name} added`); loadChannels(); })
+    .catch(fail);
+};
+
+// ---------------------------------------------------------------- alerts ---
+
+function hostOf(url) { try { return new URL(url).host; } catch { return url.slice(0, 40); } }
+const overlayDone = (r, msg) => { toast(r.applied === false ? r.warning : msg, r.applied === false); loadAlerts(); };
+
+async function loadAlerts() {
+  try {
+    const r = await tapi('GET', '/overlays');
+    if (r.canvas) $('overlay-sub').textContent =
+      `Each one is stretched to the full canvas (${r.canvas[0]}×${r.canvas[1]}) and sits on top of every scene except Testbild`;
+    const box = $('overlays');
+    if (!r.overlays.length) { box.replaceChildren(el('div', { class: 'empty', text: 'No overlay yet' })); return; }
+    box.replaceChildren(...r.overlays.map(o => el('div', { class: 'row' },
+      el('button', { class: 'switch', role: 'switch', 'aria-checked': String(o.enabled),
+                     'aria-label': `${o.name} on or off`, title: o.enabled ? 'Shown' : 'Hidden',
+                     onclick: () => tapi('PATCH', `/overlays/${o.id}`, { enabled: !o.enabled })
+                       .then(x => overlayDone(x, `${o.name} ${o.enabled ? 'hidden' : 'shown'}`)).catch(fail) }),
+      el('span', { class: 'grow' }, o.name, ' ', el('span', { class: 'role-pill', text: hostOf(o.url) })),
+      el('button', { class: 'btn-sm btn-quiet', text: 'Reload', title: 'Reload the page in OBS, e.g. after changing the overlay at its provider',
+                     onclick: () => tapi('POST', `/overlays/${o.id}/refresh`).then(() => toast(`${o.name} reloaded`)).catch(fail) }),
+      el('button', { class: 'btn-sm btn-quiet', text: 'Remove', onclick: () => {
+        if (!confirm(`Remove ${o.name}? It disappears from the stream right away.`)) return;
+        tapi('DELETE', `/overlays/${o.id}`).then(x => overlayDone(x, `${o.name} removed`)).catch(fail);
+      } }))));
+  } catch (e) { fail(e); }
+}
+$('overlay-add').onclick = () => {
+  const name = $('overlay-name').value.trim(), url = $('overlay-url').value.trim();
+  if (!name || !url) return toast('Name and URL are both needed', true);
+  if (!/^https?:\/\//i.test(url)) return toast('The URL has to start with https://', true);
+  tapi('POST', '/overlays', { name, url })
+    .then(x => { $('overlay-name').value = ''; $('overlay-url').value = ''; overlayDone(x, `${name} added`); })
     .catch(fail);
 };
 
@@ -594,7 +630,8 @@ function renderMore() {
     document.querySelector('.main').append(sec);
   }
   sec.hidden = false;
-  const links = [['team', 'i-team', 'Team', S.me.mode === 'multi' && can('owner')],
+  const links = [['alerts', 'i-alerts', 'Alerts', can('operator')],
+                 ['team', 'i-team', 'Team', S.me.mode === 'multi' && can('owner')],
                  ['admin', 'i-admin', 'Server', S.me.mode === 'multi' && S.me.admin],
                  ['account', 'i-user', 'Account', true], ['about', 'i-book', 'License & open source', true]];
   const icon = id => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');

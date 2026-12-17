@@ -86,6 +86,9 @@ OBS_DEFAULT_SCENE, STARTSCREEN = "Scene", "Startscreen"
 # inputs share one namespace in OBS, hence the different source name.
 TESTBILD, TESTBILD_SOURCE = "Testbild", "Testbild Browser"
 TESTBILD_URL = os.environ.get("TESTBILD_URL", "http://dashboard:8000/testbild")
+# Browser overlays live in one scene that the dashboard fills (dashboard/
+# overlays.py); the watchdog nests it into every other scene, new ones too.
+ALERTS = "Alerts"
 # How often the watchdog checks that the test scene still exists. It cannot
 # be protected from deletion in OBS, so it is put back instead.
 ENSURE_EVERY = env_float("ENSURE_EVERY_SEC", 10.0)
@@ -163,7 +166,7 @@ def read_config():
     except (OSError, ValueError):
         pass
     # BRB as "live" would never end; the test card is never on air by itself.
-    scenes = [s for s in scenes if s not in (BRB, TESTBILD)]
+    scenes = [s for s in scenes if s not in (BRB, TESTBILD, ALERTS)]
     if LIVE not in scenes:
         scenes.insert(0, LIVE)
     return scenes, enabled
@@ -253,6 +256,25 @@ def ensure_testbild(cl):
         log.info("put %s back into %s", TESTBILD_SOURCE, TESTBILD)
 
 
+def ensure_alerts(cl):
+    """Nest the Alerts scene on top of every scene that lacks it.
+
+    Only once the dashboard has created Alerts (first overlay added). Not
+    into the test card, which should show the bare chain. A scene the
+    operator creates in OBS gets it on the next check; removing it from one
+    scene by hand does not stick - overlays are switched off in the panel.
+    """
+    scenes = [s["sceneName"] for s in cl.call("GetSceneList")["scenes"]]
+    if ALERTS not in scenes:
+        return
+    for name in scenes:
+        if name in (ALERTS, TESTBILD) or has_item(cl, name, ALERTS):
+            continue
+        # A new scene item lands on top: the overlays cover the scene.
+        cl.call("CreateSceneItem", sceneName=name, sourceName=ALERTS, sceneItemEnabled=True)
+        log.info("nested %s into %s", ALERTS, name)
+
+
 def bootstrap(cl, live_scenes):
     scenes = {s["sceneName"] for s in cl.call("GetSceneList")["scenes"]}
 
@@ -302,6 +324,10 @@ def bootstrap(cl, live_scenes):
         ensure_testbild(cl)
     except OBSError as e:   # browser_source needs CEF (amd64 builds only)
         log.warning("could not create %s (%s)", TESTBILD, e)
+    try:
+        ensure_alerts(cl)
+    except OBSError as e:
+        log.warning("could not nest %s (%s)", ALERTS, e)
 
     current = cl.call("GetCurrentProgramScene")["currentProgramSceneName"]
     if current not in (*live_scenes, BRB):
@@ -360,6 +386,10 @@ class Failover:
                 ensure_testbild(self.cl)
             except OBSError as e:
                 log.warning("could not restore %s (%s)", TESTBILD, e)
+            try:
+                ensure_alerts(self.cl)
+            except OBSError as e:
+                log.warning("could not nest %s (%s)", ALERTS, e)
         scene = self.cl.call("GetCurrentProgramScene")["currentProgramSceneName"]
         status.set(scene=scene, last_live_scene=self.return_to)
 

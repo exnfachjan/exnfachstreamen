@@ -20,6 +20,7 @@
   <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/></symbol>
   <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/></symbol>
   <symbol id="i-book" viewBox="0 0 24 24"><path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5zM5 19.5A1.5 1.5 0 0 0 6.5 21H19"/></symbol>
+  <symbol id="i-alerts" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5a2.2 2.2 0 0 0 4 0"/></symbol>
   <symbol id="i-more" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01"/></symbol>
   <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></symbol>
   <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="1.5"/></symbol>
@@ -41,6 +42,7 @@
       <a href="#" data-view="control"><svg class="i"><use href="#i-control"/></svg>Control room</a>
       <a href="#" data-view="outputs" data-need="operator"><svg class="i"><use href="#i-outputs"/></svg>Encoder &amp; Twitch</a>
       <a href="#" data-view="brb"><svg class="i"><use href="#i-brb"/></svg>BRB screen</a>
+      <a href="#" data-view="alerts" data-need="operator"><svg class="i"><use href="#i-alerts"/></svg>Alerts</a>
       <a href="#" data-view="team" data-need="owner" data-mode="multi"><svg class="i"><use href="#i-team"/></svg>Team</a>
       <a href="#" data-view="admin" data-admin data-mode="multi"><svg class="i"><use href="#i-admin"/></svg>Server</a>
     </nav>
@@ -155,6 +157,25 @@
             <input id="channel-key" type="password" placeholder="Twitch stream key" autocomplete="off">
             <button id="channel-add">Add channel</button>
           </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================== Alerts -->
+    <section class="view" data-section="alerts" hidden>
+      <div class="page-head"><div><h1>Alerts</h1><div class="sub">Browser overlays from StreamElements, Streamlabs and the like</div></div></div>
+      <div class="stack">
+        <div class="card">
+          <div class="card-head">
+            <div><h2>Overlays</h2><div class="sub" id="overlay-sub">Each one is stretched to the full canvas and sits on top of every scene except Testbild</div></div>
+          </div>
+          <div class="list" id="overlays"></div>
+          <div class="form-row" style="margin-top:12px">
+            <input id="overlay-name" type="text" placeholder="Name, e.g. Alertbox" maxlength="64">
+            <input id="overlay-url" type="password" placeholder="Overlay URL" autocomplete="off" spellcheck="false">
+            <button id="overlay-add">Add overlay</button>
+          </div>
+          <p class="small muted" style="margin:12px 0 0">Paste the overlay's browser-source URL, the same one you would give OBS. It contains your account token, so treat it like a stream key. Sound from the overlay goes into the stream. To change an overlay, remove it and add it again.</p>
         </div>
       </div>
     </section>

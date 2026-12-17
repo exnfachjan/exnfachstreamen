@@ -29,6 +29,7 @@ from pydantic import BaseModel
 
 import accounts
 import clips
+import overlays
 import stack
 from obsws import OBSError
 
@@ -109,8 +110,9 @@ def wire_obs(tid, attempts=200):
         try:
             stack.sls_register(t)
             stack.point_obs_at_restream(t)
-            player = stack.load_config(t)["brb_player"]
-            stack.obs(t, lambda cl: clips.apply_player(cl, t, player))
+            cfg = stack.load_config(t)
+            stack.obs(t, lambda cl: clips.apply_player(cl, t, cfg["brb_player"]))
+            stack.obs(t, lambda cl: overlays.apply(cl, cfg["overlays"]))
             return
         except Exception:
             time.sleep(6)
@@ -337,8 +339,8 @@ def add_live_scene(tid: str, body: Name, request: Request):
         bad("scene name: 1-64 characters, no control characters")
     if name == stack.SCENE_BRB:
         bad("BRB is the failsafe screen and cannot also be live")
-    if name == stack.SCENE_TESTBILD:
-        bad("Testbild is the test card and cannot be a live scene")
+    if name in (stack.SCENE_TESTBILD, stack.SCENE_ALERTS):
+        bad(f"{name} is managed by the stack and cannot be a live scene")
     if name in stack.load_config(t)["live_scenes"]:
         bad(f"{name} is already a live scene", 409)
 
@@ -431,6 +433,112 @@ def remove_twitch(tid: str, cid: str, request: Request):
         if len(cfg["twitch_channels"]) == before:
             bad("no such channel", 404)
         stack.write_restream(t, cfg["twitch_channels"])
+    return {"ok": True}
+
+
+# --------------------------------------------------------------- alerts ---
+# Overlay URLs carry the streamer's secret StreamElements/Streamlabs token,
+# so the list is operator+ like the stream key.
+
+class Overlay(BaseModel):
+    name: str
+    url: str
+
+
+class OverlayPatch(BaseModel):
+    name: str | None = None
+    url: str | None = None
+    enabled: bool | None = None
+
+
+def _check_overlay(name, url):
+    if not stack.LABEL_RE.match(name):
+        bad("name: 1-64 characters, no control characters")
+    if not overlays.URL_RE.match(url):
+        bad("URL must start with http:// or https:// and contain no spaces")
+
+
+def _sync_overlays(t, cfg):
+    """Push the list to OBS. The config is saved either way; an OBS that is
+    down picks it up when the dashboard wires it on its next start."""
+    try:
+        stack.obs(t, lambda cl: overlays.apply(cl, cfg["overlays"]))
+        return {"ok": True, "applied": True}
+    except Exception as e:
+        return {"ok": True, "applied": False, "warning": f"saved, but OBS did not take it yet ({e})"}
+
+
+@app.get("/api/t/{tid}/overlays")
+def list_overlays(tid: str, request: Request):
+    _, t = guard(request, tid, "operator")
+    out = {"overlays": stack.load_config(t)["overlays"], "canvas": None}
+    try:
+        out["canvas"] = list(stack.obs(t, overlays.canvas))
+    except Exception:
+        pass
+    return out
+
+
+@app.post("/api/t/{tid}/overlays")
+def add_overlay(tid: str, body: Overlay, request: Request):
+    _, t = guard(request, tid, "operator")
+    name, url = body.name.strip(), body.url.strip()
+    _check_overlay(name, url)
+
+    def add(c):
+        if len(c["overlays"]) >= overlays.MAX_OVERLAYS:
+            bad(f"at most {overlays.MAX_OVERLAYS} overlays")
+        if any(o["name"] == name for o in c["overlays"]):
+            bad(f"an overlay named {name} already exists", 409)
+        c["overlays"].append({"id": secrets.token_hex(4), "name": name, "url": url,
+                              "enabled": True})
+
+    with stack._cfg_lock:
+        cfg = stack.update_config(t, add)
+    return _sync_overlays(t, cfg)
+
+
+@app.patch("/api/t/{tid}/overlays/{oid}")
+def edit_overlay(tid: str, oid: str, body: OverlayPatch, request: Request):
+    _, t = guard(request, tid, "operator")
+
+    def change(c):
+        o = next((x for x in c["overlays"] if x["id"] == oid), None)
+        if not o:
+            bad("no such overlay", 404)
+        name = body.name.strip() if body.name is not None else o["name"]
+        url = body.url.strip() if body.url is not None else o["url"]
+        _check_overlay(name, url)
+        if any(x["name"] == name and x["id"] != oid for x in c["overlays"]):
+            bad(f"an overlay named {name} already exists", 409)
+        o.update(name=name, url=url)
+        if body.enabled is not None:
+            o["enabled"] = body.enabled
+
+    with stack._cfg_lock:
+        cfg = stack.update_config(t, change)
+    return _sync_overlays(t, cfg)
+
+
+@app.delete("/api/t/{tid}/overlays/{oid}")
+def remove_overlay(tid: str, oid: str, request: Request):
+    _, t = guard(request, tid, "operator")
+    with stack._cfg_lock:
+        before = len(stack.load_config(t)["overlays"])
+        cfg = stack.update_config(t, lambda c: c.__setitem__(
+            "overlays", [x for x in c["overlays"] if x["id"] != oid]))
+        if len(cfg["overlays"]) == before:
+            bad("no such overlay", 404)
+    return _sync_overlays(t, cfg)
+
+
+@app.post("/api/t/{tid}/overlays/{oid}/refresh")
+def refresh_overlay(tid: str, oid: str, request: Request):
+    _, t = guard(request, tid, "operator")
+    o = next((x for x in stack.load_config(t)["overlays"] if x["id"] == oid), None)
+    if not o:
+        bad("no such overlay", 404)
+    stack.obs(t, lambda cl: overlays.refresh(cl, o))
     return {"ok": True}
 
 
