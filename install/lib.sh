@@ -230,7 +230,7 @@ resolve_a() {
 }
 
 # Show the exact DNS record the ingest hostname needs, then offer to wait
-# until it resolves to this server - so the phone works on the first try.
+# until it resolves to this server - so the camera connects on the first try.
 ingest_dns_help() {
     local host="$1" myip got
     myip="$(public_ipv4)"
@@ -252,7 +252,7 @@ ingest_dns_help() {
         # Unattended runs check once; waiting needs someone to set the record.
         [ "${ASSUME_YES:-0}" = 1 ] && return 0
         confirm "Set it now and press Enter to check again? (n = later)" y || {
-            skip "continuing - the phone cannot connect until the record is right"
+            skip "continuing - the camera cannot connect until the record is right"
             return 0
         }
     done
@@ -296,7 +296,7 @@ ensure_tunnel_env() {
 
     cur="$(env_get INGEST_HOST)"
     if [ -z "$cur" ] || [ "$cur" = ingest.example.com ]; then
-        info "Phones need a separate DNS-only (grey cloud) hostname for SRT/SRTLA -"
+        info "Cameras need a separate DNS-only (grey cloud) hostname for SRT/SRTLA -"
         info "UDP does not go through the tunnel."
         info "This server's address for that record: $BLD$ACC$(public_ipv4)$RST"
         cur="$(ask 'Ingest hostname (A record -> this server, grey cloud)' "ingest.$(env_get DOMAIN)")"

@@ -145,7 +145,7 @@ function render() {
   const t = S.me.tenants.find(x => x.id === S.tid);
   $('control-title').textContent = multiTenant ? t.name : 'Control room';
   $('control-sub').textContent = multiTenant
-    ? `Control room · your role: ${S.role}` : 'Scenes, failover and the phone\'s uplink';
+    ? `Control room · your role: ${S.role}` : 'Scenes, failover and the camera\'s uplink';
   $('team-sub').textContent = `Who can work on ${t.name}`;
 
   ({ control: loadControl, outputs: loadOutputs, brb: loadBrb, alerts: loadAlerts, team: loadTeam,
@@ -165,7 +165,7 @@ function renderTenantPickers() {
     const o = S.overview[t.id];
     const lamp = el('span', { class: 'tally' + (o && o.ingest ? (o.scene === 'BRB' ? ' brb' : ' live') : '') });
     const b = el('button', { class: 'tenant', 'aria-current': t.id === S.tid ? 'true' : 'false',
-      title: o ? (o.reachable ? `Phone ${o.ingest ? 'sending' : 'offline'} · scene ${o.scene || '–'}` : 'OBS not reachable') : '',
+      title: o ? (o.reachable ? `Camera ${o.ingest ? 'sending' : 'offline'} · scene ${o.scene || '–'}` : 'OBS not reachable') : '',
       onclick: () => { location.hash = href(S.view === 'admin' ? 'admin' : S.view, t.id); } },
       lamp, el('span', { class: 'nm', text: t.name }), el('span', { class: 'rl', text: t.role }));
     list.append(b);
@@ -205,7 +205,7 @@ async function pollStatus() {
     const degraded = onBrb || !ing.online;
     state = degraded ? 'brb' : 'live';
     word = degraded ? 'On air · BRB' : 'On air';
-    clock = `${hms(o.duration_ms)} on air` + (degraded ? (ing.online ? ' · on BRB' : ' · phone offline') : '');
+    clock = `${hms(o.duration_ms)} on air` + (degraded ? (ing.online ? ' · on BRB' : ' · camera offline') : '');
   }
   const w = $('onair-word'); w.textContent = word; w.className = 'word ' + state;
   $('onair-clock').textContent = clock;
@@ -223,7 +223,7 @@ async function pollStatus() {
 
   const mute = $('mute');
   mute.disabled = ing.muted == null;
-  mute.textContent = ing.muted ? 'Unmute phone audio' : 'Mute phone audio';
+  mute.textContent = ing.muted ? 'Unmute camera audio' : 'Mute camera audio';
 
   const now = Date.now();
   S.samples.push({ t: now, kbps: ing.online ? ing.bitrate_kbps : 0, brb: onBrb });
@@ -317,7 +317,7 @@ function renderScenes(s) {
     const on = name === s.scenes.current, isLive = live.includes(name);
     return el('button', {
       class: 'scene' + (on ? ' on' : ''), disabled: !can('operator'),
-      title: isLive ? 'Live scene: Auto-BRB leaves it when the phone drops and comes back'
+      title: isLive ? 'Live scene: Auto-BRB leaves it when the camera drops and comes back'
         : name === 'BRB' ? 'The BRB screen' : 'Manual scene: Auto-BRB stays out of the way while it is on',
       onclick: () => tapi('POST', '/scene', { name }).then(pollStatus).catch(fail),
     }, isLive ? el('span', { class: 'tally live' }) : null, name);
@@ -332,7 +332,7 @@ function renderFailover(on) {
 $('failover').onclick = () => {
   const next = $('failover').getAttribute('aria-checked') !== 'true';
   if (!next && !confirm('Pause Auto-BRB?\n\nScenes stay where you put them, which is what you want while '
-      + 'building a layout. While paused there is no failsafe: if the phone drops during a live '
+      + 'building a layout. While paused there is no failsafe: if the camera drops during a live '
       + 'stream, viewers see a frozen picture.')) return;
   tapi('POST', '/failover', { enabled: next })
     .then(r => { renderFailover(r.failover_enabled);
@@ -364,9 +364,9 @@ $('start').onclick = () => tapi('POST', '/stream/start').then(() => { toast('Str
 $('stop').onclick = () => {
   if (confirm('Stop the stream?')) tapi('POST', '/stream/stop').then(() => { toast('Stream stopped'); pollStatus(); }).catch(fail);
 };
-$('fix').onclick = () => tapi('POST', '/ingest/fix').then(() => toast('Phone source restarted')).catch(fail);
+$('fix').onclick = () => tapi('POST', '/ingest/fix').then(() => toast('Camera source restarted')).catch(fail);
 $('mute').onclick = () => tapi('POST', '/ingest/mute')
-  .then(r => { toast(r.muted ? 'Phone audio muted' : 'Phone audio on'); pollStatus(); }).catch(fail);
+  .then(r => { toast(r.muted ? 'Camera audio muted' : 'Camera audio on'); pollStatus(); }).catch(fail);
 
 // --------------------------------------------------------------- outputs ---
 

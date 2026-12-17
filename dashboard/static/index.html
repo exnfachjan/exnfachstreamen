@@ -69,7 +69,7 @@
     <!-- ============================== control room -->
     <section class="view" data-section="control" hidden>
       <div class="page-head">
-        <div><h1 id="control-title">Control room</h1><div class="sub" id="control-sub">Scenes, failover and the phone's uplink</div></div>
+        <div><h1 id="control-title">Control room</h1><div class="sub" id="control-sub">Scenes, failover and the camera's uplink</div></div>
       </div>
 
       <div class="stack">
@@ -88,7 +88,7 @@
             </div>
           </div>
           <div class="metrics">
-            <div class="metric"><div class="l">Phone</div><div class="v dim" id="m-ingest">Offline</div></div>
+            <div class="metric"><div class="l">Camera</div><div class="v dim" id="m-ingest">Offline</div></div>
             <div class="metric"><div class="l">Bitrate</div><div class="v dim" id="m-bitrate">–</div></div>
             <div class="metric"><div class="l">Bonded links</div><div class="v dim" id="m-links">–</div></div>
             <div class="metric"><div class="l">Round trip</div><div class="v dim" id="m-rtt">–</div></div>
@@ -98,13 +98,13 @@
 
         <div class="card">
           <div class="card-head">
-            <div><h2>Uplink</h2><div class="sub">What reaches the server from the phone, last 2 minutes</div></div>
+            <div><h2>Uplink</h2><div class="sub">What reaches the server from the camera, last 2 minutes</div></div>
             <div class="legend"><span><i></i>Bitrate</span><span><i class="brb"></i>On BRB</span></div>
           </div>
           <div class="trace-wrap"><canvas id="trace" aria-label="Bitrate over the last two minutes"></canvas></div>
           <div class="form-row" style="margin-top:16px" data-need="operator">
             <button class="btn-sm" id="fix" title="Restarts the SRT source: fresh buffers, picture and sound back in sync. 1-2 s of black; Twitch keeps running.">Fix audio/video sync</button>
-            <button class="btn-sm" id="mute">Mute phone audio</button>
+            <button class="btn-sm" id="mute">Mute camera audio</button>
           </div>
         </div>
 
@@ -115,7 +115,7 @@
           <div class="scenes" id="scenes"><div class="empty">Waiting for OBS</div></div>
 
           <div class="row" style="margin-top:16px; border-top:1px solid var(--line)">
-            <div class="grow"><div>Auto-BRB</div><div class="small muted">Switch to BRB when the phone's signal drops</div></div>
+            <div class="grow"><div>Auto-BRB</div><div class="small muted">Switch to BRB when the camera's signal drops</div></div>
             <button class="switch" id="failover" role="switch" aria-checked="true" aria-label="Auto-BRB" data-need="operator"></button>
           </div>
           <div class="warnbox" id="failover-warn" hidden>Auto-BRB is paused. Scenes stay where you put them, so you can build them. If the connection drops while you are live, viewers see a frozen picture. Turn it back on before you go live.</div>
@@ -123,7 +123,7 @@
 
         <div class="card">
           <h2>Live scenes</h2>
-          <div class="sub">More on-air layouts, like a second camera or picture-in-picture. Each one gets the phone feed wired in; arrange the rest in OBS</div>
+          <div class="sub">More on-air layouts, like a second camera or picture-in-picture. Each one gets the camera feed wired in; arrange the rest in OBS</div>
           <div class="list" id="live-scenes"></div>
           <div class="form-row" style="margin-top:12px" data-need="operator">
             <input id="live-scene-name" type="text" placeholder="Scene name, e.g. PiP cam" maxlength="64">
@@ -135,7 +135,7 @@
 
     <!-- ============================== encoder and twitch -->
     <section class="view" data-section="outputs" hidden>
-      <div class="page-head"><div><h1>Encoder &amp; Twitch</h1><div class="sub">Where the phone sends to, and where the stream goes</div></div></div>
+      <div class="page-head"><div><h1>Encoder &amp; Twitch</h1><div class="sub">Where the camera sends to, and where the stream goes</div></div></div>
       <div class="stack">
         <div class="card">
           <div class="card-head">
@@ -182,7 +182,7 @@
 
     <!-- ============================== BRB -->
     <section class="view" data-section="brb" hidden>
-      <div class="page-head"><div><h1>BRB screen</h1><div class="sub">What viewers see while the phone is gone</div></div></div>
+      <div class="page-head"><div><h1>BRB screen</h1><div class="sub">What viewers see while the camera is gone</div></div></div>
       <div class="stack">
         <div class="card">
           <h2>BRB media</h2>
