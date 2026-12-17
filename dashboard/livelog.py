@@ -36,6 +36,8 @@ STATS_RE = re.compile(r"^\s*(frame=|size=)")
 OBS_TIME_RE = re.compile(r"^\d\d:\d\d:\d\d\.\d{3}: ")
 PY_TIME_RE = re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\d+ (INFO|WARNING|ERROR) ")
 ERR_RE = re.compile(r"error|fail|invalid|refused|unable|could not|cannot|denied|broken pipe", re.I)
+DIGITS_RE = re.compile(r"\d+")
+REPEAT_REPORT = 5.0         # seconds between "same message again" summaries
 WARN_RE = re.compile(r"warn|retry|reconnect|timeout|-> BRB|dropp|lag", re.I)
 
 
@@ -45,6 +47,25 @@ class Feed:
         self.seq = 0
         self.stats = {}
         self.lock = threading.Lock()
+        # A message that only differs in its numbers (SRT's "No room to store
+        # incoming packet seqno ..." comes hundreds of times a second) is kept
+        # once, then summed up every few seconds instead of flooding the ring.
+        self.last_key = None
+        self.repeats = 0
+        self.repeat_level = "info"
+        self.repeat_at = 0.0
+
+    def _append(self, source, text, level):
+        self.seq += 1
+        self.lines.append({"seq": self.seq, "ts": time.time(), "src": source,
+                           "text": text[:500], "level": level})
+
+    def _flush_repeats(self):
+        if self.repeats:
+            self._append(self.last_key[0], f"\u2191 same message {self.repeats} more times",
+                         self.repeat_level)
+            self.repeats = 0
+        self.repeat_at = time.monotonic()
 
     def add(self, source, text, level=None):
         text = text.rstrip()
@@ -52,10 +73,17 @@ class Feed:
             return
         if level is None:
             level = "err" if ERR_RE.search(text) else "warn" if WARN_RE.search(text) else "info"
+        key = (source, DIGITS_RE.sub("#", text))
         with self.lock:
-            self.seq += 1
-            self.lines.append({"seq": self.seq, "ts": time.time(), "src": source,
-                               "text": text[:500], "level": level})
+            if key == self.last_key:
+                self.repeats += 1
+                self.repeat_level = level
+                if time.monotonic() - self.repeat_at >= REPEAT_REPORT:
+                    self._flush_repeats()
+                return
+            self._flush_repeats()
+            self.last_key = key
+            self._append(source, text, level)
 
     def since(self, seq):
         with self.lock:

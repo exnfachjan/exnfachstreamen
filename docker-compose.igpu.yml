@@ -11,7 +11,7 @@
 #   encoding   VAAPI instead of x264            ("gpu check")
 #   drawing    OpenGL on the iGPU via KasmVNC's DRI3 instead of llvmpipe
 #                                                ("render check")
-#   decoding   the camera feed through VAAPI   (watchdog, HW_DECODE)
+#   decoding   the camera feed through VAAPI   (opt-in, HW_DECODE=1)
 # Each falls back to the CPU on its own if the iGPU can't do it.
 #
 # No group_add for the `render` group: the obs container runs as root, which
@@ -31,4 +31,8 @@ services:
       OBS_RENDER: ${OBS_RENDER:-auto}
   watchdog:
     environment:
-      HW_DECODE: ${HW_DECODE:-1}
+      # Camera decode on the iGPU: off by default. With it on, OBS's media
+      # source stalled - it stopped reading the SRT feed (sender log: "No room
+      # to store incoming packet") and the live scene went black. HW_DECODE=1
+      # to try again.
+      HW_DECODE: ${HW_DECODE:-0}
