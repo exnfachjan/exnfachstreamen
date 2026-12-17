@@ -133,7 +133,11 @@ function render() {
 
   document.querySelectorAll('[data-need]').forEach(n => { n.hidden = !can(n.dataset.need); });
   document.querySelectorAll('[data-mode=multi]').forEach(n => { if (S.me.mode !== 'multi') n.hidden = true; });
-  document.querySelectorAll('[data-admin]').forEach(n => { if (!S.me.admin) n.hidden = true; });
+  // Admin links start hidden in the HTML (no flash before /api/me), so this
+  // one both shows and hides.
+  document.querySelectorAll('[data-admin]').forEach(n => {
+    n.hidden = !S.me.admin || (n.dataset.mode === 'multi' && S.me.mode !== 'multi');
+  });
 
   const multiTenant = S.me.tenants.length > 1;
   document.querySelectorAll('[data-multi-tenant]').forEach(n => { n.hidden = !multiTenant; });

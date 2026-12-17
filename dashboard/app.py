@@ -14,6 +14,7 @@ first, so an anonymous request never reaches these handlers at all; the
 checks here are what keeps one streamer's team out of another's stream.
 """
 
+import hashlib
 import json
 import re
 import secrets
@@ -150,9 +151,22 @@ class Login(BaseModel):
     password: str
 
 
+def _page(name):
+    """An HTML page with its CSS/JS addresses stamped with a content hash.
+
+    A changed file gets a new address, so no cache - browser or Cloudflare,
+    which keeps .js and .css for hours by default - can pair a new page with
+    an old script. The pages themselves are no-cache (no_stale_pages)."""
+    html = (STATIC / name).read_text(encoding="utf-8")
+    for asset in ("app.css", "app.js"):
+        digest = hashlib.sha256((STATIC / asset).read_bytes()).hexdigest()[:10]
+        html = html.replace(f"/static/{asset}\"", f"/static/{asset}?v={digest}\"")
+    return Response(html, media_type="text/html; charset=utf-8")
+
+
 @app.get("/login")
 def login_page():
-    return FileResponse(STATIC / "login.html")
+    return _page("login.html")
 
 
 @app.post("/api/login")
@@ -907,7 +921,7 @@ def open_source():
 
 @app.get("/")
 def index():
-    return FileResponse(STATIC / "index.html")
+    return _page("index.html")
 
 
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
