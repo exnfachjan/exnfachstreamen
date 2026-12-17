@@ -38,6 +38,11 @@ PY_TIME_RE = re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\d+ (INFO|WARNING|ERRO
 ERR_RE = re.compile(r"error|fail|invalid|refused|unable|could not|cannot|denied|broken pipe", re.I)
 DIGITS_RE = re.compile(r"\d+")
 REPEAT_REPORT = 5.0         # seconds between "same message again" summaries
+REPEAT_WINDOW = 1.0         # only lines this close together count as a flood
+# OBS prints its whole log to stdout as well; in the console those lines are
+# duplicates of the "obs" source. What stays: gpu/render checks, crash
+# reports, and what FFmpeg/SRT print outside OBS's log.
+CONSOLE_DUP_RE = re.compile(r"^(info|warning|error|debug): |^\t")
 WARN_RE = re.compile(r"warn|retry|reconnect|timeout|-> BRB|dropp|lag", re.I)
 
 
@@ -54,6 +59,7 @@ class Feed:
         self.repeats = 0
         self.repeat_level = "info"
         self.repeat_at = 0.0
+        self.last_at = 0.0
 
     def _append(self, source, text, level):
         self.seq += 1
@@ -74,8 +80,10 @@ class Feed:
         if level is None:
             level = "err" if ERR_RE.search(text) else "warn" if WARN_RE.search(text) else "info"
         key = (source, DIGITS_RE.sub("#", text))
+        now = time.monotonic()
         with self.lock:
-            if key == self.last_key:
+            fast, self.last_at = now - self.last_at < REPEAT_WINDOW, now
+            if key == self.last_key and fast:
                 self.repeats += 1
                 self.repeat_level = level
                 if time.monotonic() - self.repeat_at >= REPEAT_REPORT:
@@ -146,6 +154,8 @@ def _sources(t):
 
 def _clean(label, line):
     level = None
+    if label == "console" and CONSOLE_DUP_RE.match(line):
+        return None, None
     if label == "obs":
         line = OBS_TIME_RE.sub("", line)
     elif label == "watchdog":
@@ -181,6 +191,7 @@ def _read(t, f, label, path):
     if state is None:
         start = max(0, st.st_size - (FIRST_READ if not _booted else NEW_FILE_READ))
         state = _files[path] = [start, ""]
+        state.append(start > 0)        # first line read is a fragment
     if st.st_size < state[0]:          # truncated or replaced
         state[0], state[1] = 0, ""
     if st.st_size == state[0]:
@@ -195,6 +206,9 @@ def _read(t, f, label, path):
     text = state[1] + chunk.decode("utf-8", "replace")
     pieces = re.split(r"[\r\n]", text)
     state[1] = pieces.pop()            # unfinished last line
+    if len(state) > 2 and pieces:      # fragment flag, set on first read
+        if state.pop():
+            pieces.pop(0)
     for line in pieces:
         if not line.strip():
             continue
@@ -206,7 +220,8 @@ def _read(t, f, label, path):
                     f.stats[label] = {"text": summary, "ts": time.time()}
             continue
         line, level = _clean(label, line)
-        f.add(label, line, level)
+        if line is not None:
+            f.add(label, line, level)
     # ffmpeg appends with O_APPEND, so trimming under it is safe.
     if label != "obs" and label != "watchdog" and state[0] > TRUNCATE_AT:
         try:

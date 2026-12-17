@@ -225,6 +225,11 @@ RUN ldconfig
 COPY config/ /opt/obs-config-seed/
 COPY entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
+# OBS inhibits the screensaver while streaming by running xdg-screensaver
+# every 30 s; on a virtual display there is none, and without the program
+# every call logs "Failed to create xdg-screensaver: 2". A no-op stub.
+RUN printf '#!/bin/sh\nexit 0\n' > /usr/local/bin/xdg-screensaver \
+    && chmod +x /usr/local/bin/xdg-screensaver
 
 ENV HOME=/config \
     DISPLAY=:99 \
