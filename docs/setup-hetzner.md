@@ -288,8 +288,12 @@ libva error: vaGetDriverNames() failed with unknown libva error
 
 That message says nothing about your GPU. It is `vainfo` choosing the wrong
 display backend, and following it leads to "fixing" a driver that was never
-broken. With `--display drm` libva finds the driver on its own, and no
-`LIBVA_DRIVER_NAME` is needed anywhere.
+broken. Use `--display drm --device /dev/dri/renderD128` instead.
+
+`docker-compose.igpu.yml` pins `LIBVA_DRIVER_NAME=i965`: on Kaby Lake the
+default iHD driver offers H.264 encode only as low-power `EncSliceLP`, which
+needs HuC firmware, while i965 has the full `EncSlice` path. On Gen11 and
+newer set `LIBVA_DRIVER_NAME=iHD` in `.env`.
 
 The line that matters is an H.264 profile with an **encode** entrypoint:
 
@@ -298,8 +302,9 @@ VAProfileH264High : VAEntrypointEncSlice
 ```
 
 `VAEntrypointVLD` alone is decode only and won't help you. `VAEntrypointEncSliceLP`
-is the low-power path: usable, and all the in-container `iHD` driver offers for
-`H264High`, but lower quality per bit than the full path.
+is the low-power path: all the in-container `iHD` driver offers for `H264High`
+on Kaby Lake, lower quality per bit and dependent on HuC firmware - hence the
+i965 pin above.
 
 **`vainfo` is not the authority anyway - OBS is.** Its log settles the question
 directly, because OBS opens the render node itself over DRM and never involves
