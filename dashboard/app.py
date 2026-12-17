@@ -3,15 +3,13 @@
 # in the repository root. Selling this software is not permitted.
 """exnfachstreamen control panel: HTTP API and static pages.
 
-    stack.py     streamers, their keys, paths, OBS connections, restream files
-    accounts.py  logins, sessions, roles
+    stack.py     the streamer's keys, paths, OBS connection, restream file
+    accounts.py  the login and its sessions
     clips.py     the BRB clip player
 
-Every streamer-specific route lives under /api/t/{tenant}/ and checks the
-caller's role for that streamer first (see accounts.py for the role ladder).
 Caddy sends every request except /login and /api/login through /auth/verify
-first, so an anonymous request never reaches these handlers at all; the
-checks here are what keeps one streamer's team out of another's stream.
+first, so an anonymous request never reaches these handlers at all; each
+handler still checks the session itself.
 """
 
 import hashlib
@@ -20,7 +18,6 @@ import re
 import secrets
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, Response, UploadFile
@@ -81,32 +78,16 @@ def current_user(request):
     return user
 
 
-def guard(request, tid, needed):
-    """(user, tenant) if the caller holds at least `needed` on that tenant.
-    An unknown tenant and a forbidden one answer the same 404, so team
-    members cannot probe which streamers exist."""
-    user = current_user(request)
-    t = stack.get_tenant(tid)
-    if not t or not accounts.role(user, t):
-        bad("no such streamer", 404)
-    if not accounts.allowed(user, t, needed):
-        bad("your role on this streamer does not allow that", 403)
-    return user, t
-
-
-def admin_only(request):
-    user = current_user(request)
-    if stack.MODE != "multi":
-        bad("only available in multi-user mode", 404)
-    if not accounts.is_admin(user):
-        bad("server admins only", 403)
-    return user
+def guard(request):
+    """The streamer, for a signed-in caller."""
+    current_user(request)
+    return stack.STREAMER
 
 
 # ------------------------------------------------------------------- boot ---
 
 def prepare(t):
-    """Everything a tenant needs outside its own containers. Idempotent."""
+    """Everything the stack needs outside its containers. Idempotent."""
     with stack._cfg_lock:
         stack.save_config(t, stack.load_config(t))   # watchdog reads the file
     t.media_dir.mkdir(parents=True, exist_ok=True)
@@ -114,16 +95,12 @@ def prepare(t):
     stack.write_restream(t, stack.load_config(t)["twitch_channels"])
 
 
-def wire_obs(tid, attempts=200):
-    """Point the tenant's OBS at its restream app and set up the clip
-    player source. OBS (and the watchdog's BRB scene) may come up long
+def wire_obs(t, attempts=200):
+    """Point OBS at the restream app and set up the clip player and the
+    alert overlays. OBS (and the watchdog's BRB scene) may come up long
     after the dashboard, hence the patient retry."""
     for _ in range(attempts):
-        t = stack.get_tenant(tid)
-        if t is None:
-            return
         try:
-            stack.sls_register(t)
             stack.point_obs_at_restream(t)
             cfg = stack.load_config(t)
             stack.obs(t, lambda cl: clips.apply_player(cl, t, cfg["brb_player"]))
@@ -133,15 +110,10 @@ def wire_obs(tid, attempts=200):
             time.sleep(6)
 
 
-def wire_obs_async(tid):
-    threading.Thread(target=wire_obs, args=(tid,), daemon=True).start()
-
-
 @app.on_event("startup")
 def boot():
-    for t in stack.tenants():
-        prepare(t)
-        wire_obs_async(t.id)
+    prepare(stack.STREAMER)
+    threading.Thread(target=wire_obs, args=(stack.STREAMER,), daemon=True).start()
     threading.Thread(target=clips.loop, daemon=True).start()
     livelog.start()
 
@@ -189,54 +161,17 @@ def logout(request: Request, response: Response):
     return {"ok": True}
 
 
-OBS_PATH_RE = re.compile(r"^/obs/([a-z][a-z0-9]{1,15})/")
-
-
 @app.get("/auth/verify")
 def auth_verify(request: Request):
-    """Caddy's forward_auth. For the remote desktop (/obs/<tenant>/...) the
-    caller must also be an operator of that streamer."""
-    user = accounts.session_user(request.cookies.get("session"))
-    if not user:
+    """Caddy's forward_auth, for the panel and the remote desktop (/obs/)."""
+    if not accounts.session_user(request.cookies.get("session")):
         return RedirectResponse("/login", status_code=302)
-    m = OBS_PATH_RE.match(request.headers.get("X-Forwarded-Uri", ""))
-    if m:
-        t = stack.get_tenant(m.group(1))
-        if not t or not accounts.allowed(user, t, "operator"):
-            return Response("forbidden", status_code=403)
     return Response(status_code=204)
-
-
-class PasswordChange(BaseModel):
-    current: str
-    new: str
 
 
 @app.get("/api/me")
 def me(request: Request):
-    user = current_user(request)
-    return {
-        "user": user,
-        "admin": accounts.is_admin(user),
-        "builtin": user == accounts.ENV_USER,
-        "mode": stack.MODE,
-        "tenants": [{**t.public(), "role": r} for t, r in accounts.visible_tenants(user)],
-    }
-
-
-@app.post("/api/me/password")
-def change_my_password(body: PasswordChange, request: Request):
-    user = current_user(request)
-    if user == accounts.ENV_USER:
-        bad("this account's password lives in .env (DASH_PASS_HASH)")
-    if not accounts.verify(user, body.current):
-        time.sleep(0.5)
-        bad("current password is wrong", 403)
-    try:
-        accounts.set_password(user, body.new)
-    except ValueError as e:
-        bad(str(e))
-    return {"ok": True, "signed_out": True}
+    return {"user": current_user(request)}
 
 
 # ---------------------------------------------------- RTMP auth callbacks ---
@@ -249,44 +184,23 @@ async def _form_name(request):
 
 @app.post("/rtmp/auth/publish")
 async def rtmp_publish(request: Request):
-    ok = stack.tenant_by_publish_key(await _form_name(request)) is not None
+    ok = stack.is_publish_key(await _form_name(request))
     return Response("ok" if ok else "forbidden", status_code=200 if ok else 403)
 
 
-@app.post("/rtmp/auth/restream/{tid}")
-async def rtmp_restream(tid: str, request: Request):
-    t = stack.get_tenant(tid)
+@app.post("/rtmp/auth/restream")
+async def rtmp_restream(request: Request):
     name = await _form_name(request)
-    ok = bool(t and name and secrets.compare_digest(name, t.restream_key))
+    ok = bool(name and secrets.compare_digest(name, stack.STREAMER.restream_key))
     return Response("ok" if ok else "forbidden", status_code=200 if ok else 403)
-
-
-# --------------------------------------------------------------- overview ---
-
-def _summary(t, role):
-    wd = stack.watchdog_state(t) or {}
-    return {**t.public(), "role": role,
-            "reachable": bool(wd.get("obs_connected")),
-            "ingest": bool(wd.get("ingest_healthy")),
-            "scene": wd.get("scene")}
-
-
-@app.get("/api/overview")
-def overview(request: Request):
-    """One line per visible streamer for the switcher - from the watchdogs
-    only, which answer in milliseconds, instead of opening every OBS."""
-    user = current_user(request)
-    pairs = accounts.visible_tenants(user)
-    with ThreadPoolExecutor(max_workers=8) as ex:
-        return {"tenants": list(ex.map(lambda p: _summary(*p), pairs))}
 
 
 # ---------------------------------------------------------- control room ---
 
-@app.get("/api/t/{tid}/status")
-def status(tid: str, request: Request):
-    user, t = guard(request, tid, "viewer")
-    out = {"role": accounts.role(user, t), "watchdog": stack.watchdog_state(t),
+@app.get("/api/status")
+def status(request: Request):
+    t = guard(request)
+    out = {"watchdog": stack.watchdog_state(t),
            "obs": None, "scenes": None}
 
     def read(cl):
@@ -318,15 +232,15 @@ def status(tid: str, request: Request):
     return out
 
 
-@app.get("/api/t/{tid}/connection")
-def connection(tid: str, request: Request):
-    _, t = guard(request, tid, "operator")
+@app.get("/api/connection")
+def connection(request: Request):
+    t = guard(request)
     return stack.connection_info(t)
 
 
-@app.post("/api/t/{tid}/stream/{action}")
-def stream(tid: str, action: str, request: Request):
-    _, t = guard(request, tid, "operator")
+@app.post("/api/stream/{action}")
+def stream(action: str, request: Request):
+    t = guard(request)
     if action not in ("start", "stop"):
         bad("unknown action", 404)
     user = current_user(request)
@@ -362,9 +276,9 @@ class Name(BaseModel):
     name: str
 
 
-@app.post("/api/t/{tid}/scene")
-def set_scene(tid: str, body: Name, request: Request):
-    _, t = guard(request, tid, "operator")
+@app.post("/api/scene")
+def set_scene(body: Name, request: Request):
+    t = guard(request)
     stack.obs(t, lambda cl: cl.call("SetCurrentProgramScene", sceneName=body.name))
     livelog.event(t, f"{current_user(request)} switched to {body.name}")
     return {"ok": True}
@@ -374,23 +288,23 @@ class Toggle(BaseModel):
     enabled: bool
 
 
-@app.post("/api/t/{tid}/failover")
-def set_failover(tid: str, body: Toggle, request: Request):
+@app.post("/api/failover")
+def set_failover(body: Toggle, request: Request):
     """Pause/resume automatic BRB switching. Persisted, because the watchdog
     reads the file and a dashboard restart must not silently flip it."""
-    _, t = guard(request, tid, "operator")
+    t = guard(request)
     stack.update_config(t, lambda c: c.__setitem__("failover_enabled", body.enabled))
     livelog.event(t, f"{current_user(request)} {'resumed' if body.enabled else 'paused'} Auto-BRB",
                   None if body.enabled else "warn")
     return {"ok": True, "failover_enabled": body.enabled}
 
 
-@app.post("/api/t/{tid}/live-scenes")
-def add_live_scene(tid: str, body: Name, request: Request):
+@app.post("/api/live-scenes")
+def add_live_scene(body: Name, request: Request):
     """Make a scene count as on air: create it in OBS if needed and reference
     the shared Ingest source into it (never a copy - sls serves one player
     per stream id). The layout itself is arranged in OBS."""
-    _, t = guard(request, tid, "operator")
+    t = guard(request)
     name = body.name.strip()
     if not stack.LABEL_RE.match(name):
         bad("scene name: 1-64 characters, no control characters")
@@ -416,10 +330,10 @@ def add_live_scene(tid: str, body: Name, request: Request):
     return {"ok": True, "live_scenes": cfg["live_scenes"]}
 
 
-@app.delete("/api/t/{tid}/live-scenes/{name}")
-def remove_live_scene(tid: str, name: str, request: Request):
+@app.delete("/api/live-scenes/{name}")
+def remove_live_scene(name: str, request: Request):
     """Stop counting a scene as live. The scene and its layout stay in OBS."""
-    _, t = guard(request, tid, "operator")
+    t = guard(request)
     if name == stack.SCENE_LIVE:
         bad(f"{stack.SCENE_LIVE} is the fallback scene and stays")
     if name not in stack.load_config(t)["live_scenes"]:
@@ -429,20 +343,20 @@ def remove_live_scene(tid: str, name: str, request: Request):
     return {"ok": True, "live_scenes": cfg["live_scenes"]}
 
 
-@app.post("/api/t/{tid}/ingest/fix")
-def fix_ingest(tid: str, request: Request):
+@app.post("/api/ingest/fix")
+def fix_ingest(request: Request):
     """Restart the shared SRT source: fresh buffers, picture and sound back in
     sync. 1-2 s of black on screen; the Twitch output keeps running."""
-    _, t = guard(request, tid, "operator")
+    t = guard(request)
     stack.obs(t, lambda cl: cl.call(
         "TriggerMediaInputAction", inputName=stack.SOURCE_INGEST,
         mediaAction="OBS_WEBSOCKET_MEDIA_INPUT_ACTION_RESTART"))
     return {"ok": True}
 
 
-@app.post("/api/t/{tid}/ingest/mute")
-def mute_ingest(tid: str, request: Request):
-    _, t = guard(request, tid, "operator")
+@app.post("/api/ingest/mute")
+def mute_ingest(request: Request):
+    t = guard(request)
     muted = stack.obs(t, lambda cl: cl.call(
         "ToggleInputMute", inputName=stack.SOURCE_INGEST)["inputMuted"])
     return {"ok": True, "muted": muted}
@@ -455,16 +369,16 @@ class Channel(BaseModel):
     key: str
 
 
-@app.get("/api/t/{tid}/twitch")
-def list_twitch(tid: str, request: Request):
-    _, t = guard(request, tid, "owner")
+@app.get("/api/twitch")
+def list_twitch(request: Request):
+    t = guard(request)
     return {"channels": [{"id": c["id"], "name": c["name"], "key_tail": c["key"][-4:]}
                          for c in stack.load_config(t)["twitch_channels"]]}
 
 
-@app.post("/api/t/{tid}/twitch")
-def add_twitch(tid: str, body: Channel, request: Request):
-    _, t = guard(request, tid, "owner")
+@app.post("/api/twitch")
+def add_twitch(body: Channel, request: Request):
+    t = guard(request)
     name, key = body.name.strip(), body.key.strip()
     if not stack.LABEL_RE.match(name):
         bad("label: 1-64 characters, no control characters")
@@ -480,9 +394,9 @@ def add_twitch(tid: str, body: Channel, request: Request):
     return {"ok": True}
 
 
-@app.delete("/api/t/{tid}/twitch/{cid}")
-def remove_twitch(tid: str, cid: str, request: Request):
-    _, t = guard(request, tid, "owner")
+@app.delete("/api/twitch/{cid}")
+def remove_twitch(cid: str, request: Request):
+    t = guard(request)
     with stack._cfg_lock:
         before = len(stack.load_config(t)["twitch_channels"])
         cfg = stack.update_config(t, lambda c: c.__setitem__(
@@ -495,16 +409,16 @@ def remove_twitch(tid: str, cid: str, request: Request):
 
 # ------------------------------------------------------------- live log ---
 
-@app.get("/api/t/{tid}/log")
-def live_log(tid: str, request: Request, since: int = 0):
-    _, t = guard(request, tid, "operator")
+@app.get("/api/log")
+def live_log(request: Request, since: int = 0):
+    t = guard(request)
     seq, lines, stats = livelog.feed(t.id).since(since)
     return {"seq": seq, "lines": lines, "stats": stats}
 
 
 # --------------------------------------------------------------- alerts ---
 # Overlay URLs carry the streamer's secret StreamElements/Streamlabs token,
-# so the list is operator+ like the stream key.
+# so they are treated like the stream key.
 
 class Overlay(BaseModel):
     name: str
@@ -534,9 +448,9 @@ def _sync_overlays(t, cfg):
         return {"ok": True, "applied": False, "warning": f"saved, but OBS did not take it yet ({e})"}
 
 
-@app.get("/api/t/{tid}/overlays")
-def list_overlays(tid: str, request: Request):
-    _, t = guard(request, tid, "operator")
+@app.get("/api/overlays")
+def list_overlays(request: Request):
+    t = guard(request)
     out = {"overlays": stack.load_config(t)["overlays"], "canvas": None}
     try:
         out["canvas"] = list(stack.obs(t, overlays.canvas))
@@ -545,9 +459,9 @@ def list_overlays(tid: str, request: Request):
     return out
 
 
-@app.post("/api/t/{tid}/overlays")
-def add_overlay(tid: str, body: Overlay, request: Request):
-    _, t = guard(request, tid, "operator")
+@app.post("/api/overlays")
+def add_overlay(body: Overlay, request: Request):
+    t = guard(request)
     name, url = body.name.strip(), body.url.strip()
     _check_overlay(name, url)
 
@@ -564,9 +478,9 @@ def add_overlay(tid: str, body: Overlay, request: Request):
     return _sync_overlays(t, cfg)
 
 
-@app.patch("/api/t/{tid}/overlays/{oid}")
-def edit_overlay(tid: str, oid: str, body: OverlayPatch, request: Request):
-    _, t = guard(request, tid, "operator")
+@app.patch("/api/overlays/{oid}")
+def edit_overlay(oid: str, body: OverlayPatch, request: Request):
+    t = guard(request)
 
     def change(c):
         o = next((x for x in c["overlays"] if x["id"] == oid), None)
@@ -586,9 +500,9 @@ def edit_overlay(tid: str, oid: str, body: OverlayPatch, request: Request):
     return _sync_overlays(t, cfg)
 
 
-@app.delete("/api/t/{tid}/overlays/{oid}")
-def remove_overlay(tid: str, oid: str, request: Request):
-    _, t = guard(request, tid, "operator")
+@app.delete("/api/overlays/{oid}")
+def remove_overlay(oid: str, request: Request):
+    t = guard(request)
     with stack._cfg_lock:
         before = len(stack.load_config(t)["overlays"])
         cfg = stack.update_config(t, lambda c: c.__setitem__(
@@ -598,9 +512,9 @@ def remove_overlay(tid: str, oid: str, request: Request):
     return _sync_overlays(t, cfg)
 
 
-@app.post("/api/t/{tid}/overlays/{oid}/refresh")
-def refresh_overlay(tid: str, oid: str, request: Request):
-    _, t = guard(request, tid, "operator")
+@app.post("/api/overlays/{oid}/refresh")
+def refresh_overlay(oid: str, request: Request):
+    t = guard(request)
     o = next((x for x in stack.load_config(t)["overlays"] if x["id"] == oid), None)
     if not o:
         bad("no such overlay", 404)
@@ -610,9 +524,9 @@ def refresh_overlay(tid: str, oid: str, request: Request):
 
 # ------------------------------------------------------------------- BRB ---
 
-@app.post("/api/t/{tid}/brb")
-async def upload_brb(tid: str, file: UploadFile, request: Request):
-    _, t = guard(request, tid, "operator")
+@app.post("/api/brb")
+async def upload_brb(file: UploadFile, request: Request):
+    t = guard(request)
     ext = Path(file.filename or "brb").suffix.lower()
     if ext not in IMAGE_EXTS | VIDEO_EXTS:
         bad(f"unsupported file type {ext or '(none)'}")
@@ -667,16 +581,16 @@ class PlayerSettings(BaseModel):
     volume: int = 60
 
 
-@app.get("/api/t/{tid}/brb-player")
-def get_player(tid: str, request: Request):
-    _, t = guard(request, tid, "viewer")
+@app.get("/api/brb-player")
+def get_player(request: Request):
+    t = guard(request)
     return {**stack.load_config(t)["brb_player"], "clips": clips.status(t.id),
             "last_event": clips.last_event(t.id)}
 
 
-@app.post("/api/t/{tid}/brb-player")
-def set_player(tid: str, body: PlayerSettings, request: Request):
-    _, t = guard(request, tid, "operator")
+@app.post("/api/brb-player")
+def set_player(body: PlayerSettings, request: Request):
+    t = guard(request)
     if body.mode not in ("off", "clips"):
         bad("unknown mode")
     if body.clips_range not in stack.CLIP_RANGES:
@@ -716,9 +630,9 @@ def set_player(tid: str, body: PlayerSettings, request: Request):
     return {**new, "clips": clips.status(t.id)}
 
 
-@app.post("/api/t/{tid}/brb-player/refresh")
-def refresh_clips(tid: str, request: Request):
-    _, t = guard(request, tid, "operator")
+@app.post("/api/brb-player/refresh")
+def refresh_clips(request: Request):
+    t = guard(request)
     clips.refresh_async(t)
     return {"ok": True}
 
@@ -727,226 +641,48 @@ def refresh_clips(tid: str, request: Request):
 # compose network (dashboard:8000), so no login; from outside they sit
 # behind Caddy's login like everything else.
 
-def _tenant_or_404(tid):
-    t = stack.get_tenant(tid)
-    if not t:
-        bad("no such streamer", 404)
-    return t
-
-
-@app.get("/brb/{tid}/player")
-def player_page(tid: str):
-    _tenant_or_404(tid)
+@app.get("/brb/player")
+def player_page():
     return FileResponse(STATIC / "brb-player.html")
 
 
-@app.get("/brb/{tid}/player/state")
-def player_state(tid: str):
-    t = _tenant_or_404(tid)
+@app.get("/brb/player/state")
+def player_state():
+    t = stack.STREAMER
     p = stack.load_config(t)["brb_player"]
     listed = clips.index(t) if p["mode"] == "clips" else []
     return {
         "mode": p["mode"], "shuffle": p["shuffle"], "volume": p["volume"],
         "overlay_info": p["overlay_info"], "overlay_timer": p["overlay_timer"],
         "cut_at": p["clips_max_len"] if p["clips_len_mode"] == "cut" else 0,
-        "clips": [{"src": f"/brb/{t.id}/clips/{c['file']}", "title": c.get("title", ""),
+        "clips": [{"src": f"/brb/clips/{c['file']}", "title": c.get("title", ""),
                    "duration": c.get("duration", 0), "clipper": c.get("clipper", ""),
                    "game": c.get("game", ""), "timestamp": c.get("timestamp", 0)}
                   for c in listed],
     }
 
 
-@app.post("/brb/{tid}/player/log")
-async def player_log(tid: str, request: Request):
-    t = _tenant_or_404(tid)
-    clips.log_event(t.id, (await request.body()).decode("utf-8", "replace")[:300])
+@app.post("/brb/player/log")
+async def player_log(request: Request):
+    clips.log_event(stack.STREAMER.id, (await request.body()).decode("utf-8", "replace")[:300])
     return {"ok": True}
 
 
 @app.get("/testbild")
 def testbild():
-    """The test card for the watchdog's fixed Testbild scene (all streamers)."""
+    """The test card for the watchdog's fixed Testbild scene."""
     return FileResponse(STATIC / "testbild.html")
 
 
-@app.get("/brb/{tid}/clips/{name}")
-def clip_file(tid: str, name: str):
-    t = _tenant_or_404(tid)
+@app.get("/brb/clips/{name}")
+def clip_file(name: str):
+    t = stack.STREAMER
     if not re.match(r"^[A-Za-z0-9_-]{1,80}\.mp4$", name):
         bad("not found", 404)
     path = t.clips_dir / name
     if not path.is_file():
         bad("not found", 404)
     return FileResponse(path, media_type="video/mp4")
-
-
-# ------------------------------------------------------------------ team ---
-
-class Member(BaseModel):
-    user: str
-    role: str
-
-
-@app.get("/api/t/{tid}/members")
-def list_members(tid: str, request: Request):
-    _, t = guard(request, tid, "owner")
-    if stack.MODE != "multi":
-        bad("only available in multi-user mode", 404)
-    return {"members": [{"user": u, "role": r} for u, r in sorted(t.members.items())],
-            "users": [u["name"] for u in accounts.list_users()]
-            if accounts.is_admin(current_user(request)) else None}
-
-
-@app.post("/api/t/{tid}/members")
-def put_member(tid: str, body: Member, request: Request):
-    user, t = guard(request, tid, "owner")
-    if stack.MODE != "multi":
-        bad("only available in multi-user mode", 404)
-    name = body.user.strip().lower()
-    if body.role not in stack.ROLES:
-        bad("role must be viewer, operator or owner")
-    if not accounts.exists(name):
-        bad("no account with that name - a server admin creates accounts", 404)
-    if name == user and not accounts.is_admin(user) and body.role != "owner":
-        bad("you cannot lower your own role")
-    stack.set_member(t.id, name, body.role)
-    return {"ok": True}
-
-
-@app.delete("/api/t/{tid}/members/{name}")
-def remove_member(tid: str, name: str, request: Request):
-    user, t = guard(request, tid, "owner")
-    if stack.MODE != "multi":
-        bad("only available in multi-user mode", 404)
-    if name == user and not accounts.is_admin(user):
-        bad("you cannot remove yourself")
-    stack.set_member(t.id, name, None)
-    return {"ok": True}
-
-
-# ----------------------------------------------------------------- admin ---
-
-class NewUser(BaseModel):
-    name: str
-    password: str
-    admin: bool = False
-
-
-class NewPassword(BaseModel):
-    password: str
-
-
-class NewTenant(BaseModel):
-    id: str
-    name: str
-    owner: str = ""
-
-
-@app.get("/api/admin/users")
-def admin_users(request: Request):
-    admin_only(request)
-    return {"users": accounts.list_users()}
-
-
-@app.post("/api/admin/users")
-def admin_create_user(body: NewUser, request: Request):
-    admin_only(request)
-    try:
-        return {"ok": True, "name": accounts.create_user(body.name, body.password, body.admin)}
-    except ValueError as e:
-        bad(str(e))
-
-
-@app.post("/api/admin/users/{name}/password")
-def admin_set_password(name: str, body: NewPassword, request: Request):
-    admin_only(request)
-    try:
-        accounts.set_password(name, body.password)
-    except ValueError as e:
-        bad(str(e))
-    return {"ok": True}
-
-
-@app.post("/api/admin/users/{name}/admin")
-def admin_set_admin(name: str, body: Toggle, request: Request):
-    me_ = admin_only(request)
-    if name == me_:
-        bad("you cannot change your own admin flag")
-    try:
-        accounts.set_admin(name, body.enabled)
-    except ValueError as e:
-        bad(str(e))
-    return {"ok": True}
-
-
-@app.delete("/api/admin/users/{name}")
-def admin_delete_user(name: str, request: Request):
-    me_ = admin_only(request)
-    if name == me_:
-        bad("you cannot delete yourself")
-    try:
-        accounts.delete_user(name)
-    except ValueError as e:
-        bad(str(e))
-    return {"ok": True}
-
-
-@app.get("/api/admin/tenants")
-def admin_tenants(request: Request):
-    admin_only(request)
-    return {"tenants": [{**t.public(), "members": len(t.members)} for t in stack.tenants()],
-            "provisioner": stack.provisioner_status()}
-
-
-@app.post("/api/admin/tenants")
-def admin_create_tenant(body: NewTenant, request: Request):
-    admin_only(request)
-    tid = body.id.strip().lower()
-    name = body.name.strip()
-    owner = body.owner.strip().lower()
-    if not stack.TENANT_ID_RE.match(tid):
-        bad("id: 2-16 characters, a-z and 0-9, starting with a letter")
-    if not stack.LABEL_RE.match(name):
-        bad("name: 1-64 characters")
-    if owner and not accounts.exists(owner):
-        bad(f"no account named {owner}")
-    try:
-        t = stack.create_tenant(tid, name, owner or None)
-    except ValueError as e:
-        bad(str(e), 409)
-    prepare(t)
-    stack.sls_register(t)
-    started = stack.provision()
-    wire_obs_async(t.id)
-    return {"ok": True, "id": t.id, "provisioning": started}
-
-
-@app.patch("/api/admin/tenants/{tid}")
-def admin_rename_tenant(tid: str, body: Name, request: Request):
-    admin_only(request)
-    if not stack.get_tenant(tid):
-        bad("no such streamer", 404)
-    if not stack.LABEL_RE.match(body.name.strip()):
-        bad("name: 1-64 characters")
-    stack.rename_tenant(tid, body.name.strip())
-    return {"ok": True}
-
-
-@app.delete("/api/admin/tenants/{tid}")
-def admin_delete_tenant(tid: str, request: Request):
-    """Removes the streamer's containers, keys and restream app. Their files
-    under data/tenants/<id>/ and the OBS config volume stay on disk, so a
-    mistaken click does not destroy hand-built scenes."""
-    admin_only(request)
-    if tid == stack.MAIN:
-        bad("the main streamer cannot be deleted")
-    rec = stack.delete_tenant(tid)
-    if not rec:
-        bad("no such streamer", 404)
-    stack.drop_client(tid)
-    stack.remove_restream(tid)
-    stack.sls_unregister(rec.get("play_key", ""))
-    return {"ok": True, "provisioning": stack.provision()}
 
 
 # ------------------------------------------------------------ open source ---

@@ -29,8 +29,7 @@ then regenerate this one).
 | [Supervisor](https://github.com/Supervisor/supervisor) | Process manager in the ingest container | BSD-style (Repoze) |
 | [Caddy](https://github.com/caddyserver/caddy) | Login gate in front of the panel | Apache-2.0 |
 | [cloudflared](https://github.com/cloudflare/cloudflared) | Cloudflare Tunnel to the panel | Apache-2.0 |
-| [Docker CLI, Docker Compose](https://github.com/docker/compose) | Creating per-streamer containers (provisioner) | Apache-2.0 |
-| [Python](https://www.python.org/) | Dashboard, watchdog, provisioner | PSF-2.0 |
+| [Python](https://www.python.org/) | Dashboard, watchdog | PSF-2.0 |
 | [FastAPI](https://github.com/fastapi/fastapi) | Dashboard web API | MIT |
 | [Starlette](https://github.com/Kludex/starlette) | Web toolkit under FastAPI | BSD-3-Clause |
 | [Pydantic](https://github.com/pydantic/pydantic) | Request validation | MIT |
@@ -44,7 +43,7 @@ then regenerate this one).
 
 ## How the licenses fit together
 
-- **This project's own code** - `dashboard/`, `watchdog/`, `provisioner/`,
+- **This project's own code** - `dashboard/`, `watchdog/`,
   `shared/`, `caddy/`, `install/`, the install/update/uninstall scripts,
   compose files and docs - is © exnfachjan under the Apache License 2.0 with
   the Commons Clause (`LICENSE`): free to use, change and share, including for

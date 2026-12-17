@@ -1,22 +1,18 @@
 // exnfachstreamen control room
 // Copyright (c) 2026 exnfachjan. Apache-2.0 with the Commons Clause, see LICENSE.
 //
-// One page, hash routes: #/<streamer>/<view>. Everything user-supplied
-// (streamer names, scene names, Twitch labels, account names) goes into the
-// DOM as textContent, never as HTML.
+// One page, hash routes: #/<view>. Everything user-supplied (scene names,
+// Twitch labels, overlay names) goes into the DOM as textContent, never as
+// HTML.
 
 const $ = id => document.getElementById(id);
-const RANK = { viewer: 1, operator: 2, owner: 3, admin: 4 };
-const VIEWS = ['control', 'outputs', 'brb', 'alerts', 'team', 'admin', 'account', 'about', 'more'];
+const VIEWS = ['control', 'outputs', 'brb', 'alerts', 'account', 'about', 'more'];
 
 const S = {
   me: null,          // /api/me
-  tid: null,         // selected streamer
   view: 'control',
-  role: null,        // caller's role on the selected streamer
-  status: null,      // last /api/t/<tid>/status
+  status: null,      // last /api/status
   samples: [],       // {t, kbps, brb} for the uplink trace
-  overview: {},      // tid -> summary from /api/overview
   keyShown: false,
   conn: null,
   playerFilled: false,
@@ -46,8 +42,7 @@ async function api(method, url, body, isForm) {
   if (!r.ok) throw new Error(data.detail || r.statusText);
   return data;
 }
-const tapi = (method, path, body, isForm) =>
-  api(method, `/api/t/${encodeURIComponent(S.tid)}${path}`, body, isForm);
+const tapi = (method, path, body, isForm) => api(method, `/api${path}`, body, isForm);
 const fail = e => toast(e.message, true);
 
 function el(tag, attrs = {}, ...kids) {
@@ -61,8 +56,6 @@ function el(tag, attrs = {}, ...kids) {
   for (const k of kids) if (k != null) n.append(k);
   return n;
 }
-
-const can = need => S.role && RANK[S.role] >= RANK[need];
 
 function hms(ms) {
   const t = Math.max(0, Math.floor((ms || 0) / 1000));
@@ -91,35 +84,13 @@ document.addEventListener('click', async ev => {
 
 // ---------------------------------------------------------------- routing ---
 
-function href(view, tid = S.tid) { return `#/${tid}/${view}`; }
-
-function parseHash() {
-  const [, tid, view] = location.hash.split('/');
-  return { tid, view };
-}
+const href = view => `#/${view}`;
 
 function route() {
-  const { tid, view } = parseHash();
-  const mine = S.me.tenants;
-  const pick = mine.find(t => t.id === tid)
-    || mine.find(t => t.id === localStorage.getItem('tid')) || mine[0];
-  if (!pick) { renderNoAccess(); return; }
-  const changed = pick.id !== S.tid;
-  S.tid = pick.id; S.role = pick.role;
-  localStorage.setItem('tid', S.tid);
+  const view = location.hash.split('/')[1];
   S.view = VIEWS.includes(view) ? view : 'control';
-  if (!viewAllowed(S.view)) S.view = 'control';
   if (location.hash !== href(S.view)) history.replaceState(null, '', href(S.view));
-  if (changed) { S.samples = []; S.status = null; S.conn = null; S.keyShown = false; S.playerFilled = false;
-                 S.logSeq = 0; $('log-body').replaceChildren(); $('log-stats').replaceChildren(); }
   render();
-}
-
-function viewAllowed(v) {
-  if (v === 'outputs' || v === 'alerts') return can('operator');
-  if (v === 'team') return S.me.mode === 'multi' && can('owner');
-  if (v === 'admin') return S.me.mode === 'multi' && S.me.admin;
-  return true;
 }
 
 function render() {
@@ -130,62 +101,10 @@ function render() {
   });
   // "More" tab stays lit for the views it holds.
   const more = document.querySelector('.tabbar [data-view=more]');
-  if (['alerts', 'team', 'admin', 'account', 'about'].includes(S.view)) more.setAttribute('aria-current', 'page');
+  if (['alerts', 'account', 'about'].includes(S.view)) more.setAttribute('aria-current', 'page');
 
-  document.querySelectorAll('[data-need]').forEach(n => { n.hidden = !can(n.dataset.need); });
-  document.querySelectorAll('[data-mode=multi]').forEach(n => { if (S.me.mode !== 'multi') n.hidden = true; });
-  // Admin links start hidden in the HTML (no flash before /api/me), so this
-  // one both shows and hides.
-  document.querySelectorAll('[data-admin]').forEach(n => {
-    n.hidden = !S.me.admin || (n.dataset.mode === 'multi' && S.me.mode !== 'multi');
-  });
-
-  const multiTenant = S.me.tenants.length > 1;
-  document.querySelectorAll('[data-multi-tenant]').forEach(n => { n.hidden = !multiTenant; });
-  renderTenantPickers();
-
-  const obsHref = `/obs/${S.tid}/vnc.html?path=obs/${S.tid}/websockify&autoconnect=true`;
-  $('remote-obs').href = obsHref;
-
-  const t = S.me.tenants.find(x => x.id === S.tid);
-  $('control-title').textContent = multiTenant ? t.name : 'Control room';
-  $('control-sub').textContent = multiTenant
-    ? `Control room · your role: ${S.role}` : 'Scenes, failover and the camera\'s uplink';
-  $('team-sub').textContent = `Who can work on ${t.name}`;
-
-  ({ control: loadControl, outputs: loadOutputs, brb: loadBrb, alerts: loadAlerts, team: loadTeam,
-     admin: loadAdmin, account: loadAccount, about: loadAbout, more: renderMore }[S.view] || (() => {}))();
-}
-
-function renderNoAccess() {
-  document.querySelector('.main').replaceChildren(el('section', { class: 'view' },
-    el('div', { class: 'page-head' }, el('div', {}, el('h1', { text: 'No streamer yet' }),
-      el('div', { class: 'sub', text: 'Your account is not in any streamer\'s team. Ask a server admin to add you.' })))));
-}
-
-function renderTenantPickers() {
-  const list = $('tenant-list'), sel = $('tenant-select');
-  list.replaceChildren(); sel.replaceChildren();
-  for (const t of S.me.tenants) {
-    const o = S.overview[t.id];
-    const lamp = el('span', { class: 'tally' + (o && o.ingest ? (o.scene === 'BRB' ? ' brb' : ' live') : '') });
-    const b = el('button', { class: 'tenant', 'aria-current': t.id === S.tid ? 'true' : 'false',
-      title: o ? (o.reachable ? `Camera ${o.ingest ? 'sending' : 'offline'} · scene ${o.scene || '–'}` : 'OBS not reachable') : '',
-      onclick: () => { location.hash = href(S.view === 'admin' ? 'admin' : S.view, t.id); } },
-      lamp, el('span', { class: 'nm', text: t.name }), el('span', { class: 'rl', text: t.role }));
-    list.append(b);
-    sel.append(el('option', { value: t.id, text: t.name, selected: t.id === S.tid }));
-  }
-}
-$('tenant-select').onchange = e => { location.hash = href(S.view, e.target.value); };
-
-async function refreshOverview() {
-  if (S.me.tenants.length < 2) return;
-  try {
-    const o = await api('GET', '/api/overview');
-    S.overview = Object.fromEntries(o.tenants.map(t => [t.id, t]));
-    renderTenantPickers();
-  } catch { /* the switcher just keeps its last state */ }
+  ({ control: loadControl, outputs: loadOutputs, brb: loadBrb, alerts: loadAlerts,
+     account: loadAccount, about: loadAbout, more: renderMore }[S.view] || (() => {}))();
 }
 
 // ---------------------------------------------------------- control room ---
@@ -200,7 +119,7 @@ const LOG_MAX = 600;
 const clock = ts => new Date(ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
 async function pollLog() {
-  if (S.view !== 'control' || !can('operator') || S.logBusy) return;
+  if (S.view !== 'control' || S.logBusy) return;
   S.logBusy = true;
   try {
     const r = await tapi('GET', `/log?since=${S.logSeq || 0}`);
@@ -238,7 +157,6 @@ $('log-copy').onclick = () => {
 $('log-clear').onclick = () => $('log-body').replaceChildren(el('div', { class: 'empty', text: 'Cleared. New lines appear here' }));
 
 async function pollStatus() {
-  if (!S.tid) return;
   let s;
   try { s = await tapi('GET', '/status'); } catch { return; }
   S.status = s;
@@ -364,7 +282,7 @@ function renderScenes(s) {
   box.replaceChildren(...s.scenes.all.filter(n => n !== 'Alerts').map(name => {
     const on = name === s.scenes.current, isLive = live.includes(name);
     return el('button', {
-      class: 'scene' + (on ? ' on' : ''), disabled: !can('operator'),
+      class: 'scene' + (on ? ' on' : ''),
       title: isLive ? 'Live scene: Auto-BRB leaves it when the camera drops and comes back'
         : name === 'BRB' ? 'The BRB screen' : 'Manual scene: Auto-BRB stays out of the way while it is on',
       onclick: () => tapi('POST', '/scene', { name }).then(pollStatus).catch(fail),
@@ -392,13 +310,13 @@ function renderLiveScenes(live) {
   $('live-scenes').replaceChildren(...live.map(name => el('div', { class: 'row' },
     el('span', { class: 'tally live' }), el('span', { class: 'grow', text: name }),
     name === 'LIVE' ? el('span', { class: 'role-pill', text: 'fallback' })
-      : can('operator') ? el('button', { class: 'btn-sm btn-quiet', text: 'Remove',
+      : el('button', { class: 'btn-sm btn-quiet', text: 'Remove',
           title: 'Stops counting as a live scene. The scene stays in OBS.',
           onclick: () => {
             if (!confirm(`Stop using "${name}" as a live scene?\n\nThe scene and its layout stay in OBS.`)) return;
             tapi('DELETE', `/live-scenes/${encodeURIComponent(name)}`)
               .then(() => { toast(`${name} is no longer a live scene`); pollStatus(); }).catch(fail);
-          } }) : null)));
+          } }))));
 }
 
 $('live-scene-add').onclick = () => {
@@ -429,7 +347,7 @@ async function loadOutputs() {
     if (!S.conn) S.conn = await tapi('GET', '/connection');
     renderConn();
   } catch (e) { fail(e); }
-  if (can('owner')) loadChannels();
+  loadChannels();
 }
 
 function renderConn() {
@@ -513,7 +431,6 @@ async function loadBrb() {
       set('p-exclude', (p.clips_exclude || []).join(', ')); set('p-creators', (p.clips_creators || []).join(', '));
       $('p-info').checked = p.overlay_info; $('p-timer').checked = p.overlay_timer;
       $('p-shuffle').checked = p.shuffle; set('p-volume', p.volume);
-      $('player-form').disabled = !can('operator');
       S.playerFilled = true;
     }
     clipsRows();
@@ -525,7 +442,7 @@ async function loadBrb() {
 
 function clipsRows() {
   const on = $('p-mode').value === 'clips';
-  document.querySelectorAll('[data-clips]').forEach(n => { n.hidden = !on || (n.dataset.need && !can(n.dataset.need)); });
+  document.querySelectorAll('[data-clips]').forEach(n => { n.hidden = !on; });
 }
 $('p-mode').onchange = clipsRows;
 
@@ -561,102 +478,11 @@ $('brb-upload').onclick = () => {
     .catch(fail).finally(() => { $('brb-upload').disabled = false; });
 };
 
-// ------------------------------------------------------------------ team ---
-
-async function loadTeam() {
-  try {
-    const r = await tapi('GET', '/members');
-    const box = $('members');
-    if (r.users) $('member-users').replaceChildren(...r.users.map(u => el('option', { value: u })));
-    if (!r.members.length) { box.replaceChildren(el('div', { class: 'empty', text: 'Nobody in the team yet' })); return; }
-    box.replaceChildren(...r.members.map(m => {
-      const sel = el('select', { style: 'width:auto;flex:0 0 140px', 'aria-label': `Role of ${m.user}`,
-        onchange: e => tapi('POST', '/members', { user: m.user, role: e.target.value })
-          .then(() => toast(`${m.user} is now ${e.target.value}`)).catch(err => { fail(err); loadTeam(); }) },
-        ...['viewer', 'operator', 'owner'].map(r2 => el('option', { value: r2, text: r2[0].toUpperCase() + r2.slice(1), selected: r2 === m.role })));
-      return el('div', { class: 'row' }, el('span', { class: 'grow', text: m.user }), sel,
-        el('button', { class: 'btn-sm btn-quiet', text: 'Remove', onclick: () => {
-          if (!confirm(`Remove ${m.user} from this team?`)) return;
-          tapi('DELETE', `/members/${encodeURIComponent(m.user)}`).then(() => { toast(`${m.user} removed`); loadTeam(); }).catch(fail);
-        } }));
-    }));
-  } catch (e) { fail(e); }
-}
-$('member-add').onclick = () => {
-  const user = $('member-name').value.trim().toLowerCase();
-  if (!user) return toast('Enter an account name', true);
-  tapi('POST', '/members', { user, role: $('member-role').value })
-    .then(() => { $('member-name').value = ''; toast(`${user} added`); loadTeam(); }).catch(fail);
-};
-
-// ----------------------------------------------------------------- admin ---
-
-async function loadAdmin() {
-  try {
-    const [t, u] = await Promise.all([api('GET', '/api/admin/tenants'), api('GET', '/api/admin/users')]);
-    $('admin-tenants').replaceChildren(...t.tenants.map(x => el('div', { class: 'row' },
-      el('span', { class: 'tally' + (S.overview[x.id] && S.overview[x.id].ingest ? ' live' : '') }),
-      el('span', { class: 'grow' }, el('span', { text: x.name }), el('span', { class: 'muted mono small', text: `  ${x.id}` })),
-      el('span', { class: 'role-pill', text: `${x.members} in team` }),
-      el('button', { class: 'btn-sm btn-quiet', text: 'Rename', onclick: () => {
-        const name = prompt(`New display name for ${x.id}`, x.name);
-        if (name && name.trim()) api('PATCH', `/api/admin/tenants/${x.id}`, { name: name.trim() })
-          .then(() => { toast('Renamed'); reloadMe(); }).catch(fail);
-      } }),
-      x.id === 'main' ? el('span', { class: 'role-pill', text: 'built in' })
-        : el('button', { class: 'btn-sm btn-quiet', text: 'Delete', onclick: () => {
-          if (!confirm(`Delete streamer ${x.name}?\n\nTheir OBS and watchdog containers are removed and their `
-              + `stream key stops working. Their files in data/tenants/${x.id}/ and the OBS scenes volume stay on disk.`)) return;
-          api('DELETE', `/api/admin/tenants/${x.id}`).then(() => { toast(`${x.name} deleted`); reloadMe(); }).catch(fail);
-        } }))));
-    const p = t.provisioner;
-    $('prov-state').textContent = !p ? 'Provisioner not reachable. Is COMPOSE_PROFILES=multi set in .env?'
-      : p.running ? 'Creating containers…'
-      : p.last_run ? `Containers last synced ${p.last_run}${p.ok ? '' : ' with errors: ' + (p.output || '').split('\n').slice(-3).join(' ')}` : '';
-
-    $('admin-users-list').replaceChildren(...u.users.map(x => el('option', { value: x.name })));
-    $('admin-users').replaceChildren(...u.users.map(x => el('div', { class: 'row' },
-      el('span', { class: 'grow', text: x.name }),
-      el('span', { class: 'role-pill', text: x.builtin ? 'built in admin' : x.admin ? 'admin' : 'member' }),
-      x.builtin ? null : el('button', { class: 'btn-sm btn-quiet', text: x.admin ? 'Make member' : 'Make admin',
-        onclick: () => api('POST', `/api/admin/users/${encodeURIComponent(x.name)}/admin`, { enabled: !x.admin })
-          .then(() => { toast('Updated'); loadAdmin(); }).catch(fail) }),
-      x.builtin ? null : el('button', { class: 'btn-sm btn-quiet', text: 'New password', onclick: () => {
-        const pw = prompt(`New password for ${x.name} (10+ characters)`);
-        if (pw) api('POST', `/api/admin/users/${encodeURIComponent(x.name)}/password`, { password: pw })
-          .then(() => toast(`Password changed, ${x.name} is signed out`)).catch(fail);
-      } }),
-      x.builtin ? null : el('button', { class: 'btn-sm btn-quiet', text: 'Delete', onclick: () => {
-        if (!confirm(`Delete account ${x.name}? They leave every team.`)) return;
-        api('DELETE', `/api/admin/users/${encodeURIComponent(x.name)}`).then(() => { toast(`${x.name} deleted`); loadAdmin(); }).catch(fail);
-      } }))));
-  } catch (e) { fail(e); }
-}
-$('t-add').onclick = () => {
-  const id = $('t-id').value.trim().toLowerCase(), name = $('t-name').value.trim() || id;
-  if (!id) return toast('Give the streamer an id', true);
-  api('POST', '/api/admin/tenants', { id, name, owner: $('t-owner').value.trim() })
-    .then(r => {
-      ['t-id', 't-name', 't-owner'].forEach(k => { $(k).value = ''; });
-      toast(r.provisioning ? `${name} added, OBS is starting (about a minute)` : `${name} added, but the provisioner did not answer`, !r.provisioning);
-      reloadMe();
-    }).catch(fail);
-};
-$('u-add').onclick = () => {
-  const name = $('u-name').value.trim(), password = $('u-pass').value;
-  api('POST', '/api/admin/users', { name, password, admin: $('u-admin').checked })
-    .then(r => { $('u-name').value = ''; $('u-pass').value = ''; $('u-admin').checked = false;
-                 toast(`Account ${r.name} created`); loadAdmin(); }).catch(fail);
-};
-
 // --------------------------------------------------------------- account ---
 
 function loadAccount() {
-  $('account-sub').textContent = `Signed in as ${S.me.user}` + (S.me.admin ? ', server admin' : '');
-  $('pw-card').hidden = S.me.builtin; $('pw-builtin').hidden = !S.me.builtin;
+  $('account-sub').textContent = `Signed in as ${S.me.user}`;
 }
-$('pw-save').onclick = () => api('POST', '/api/me/password', { current: $('pw-current').value, new: $('pw-new').value })
-  .then(() => { location.href = '/login'; }).catch(fail);
 
 // ---------------------------------------------------------------- about ---
 
@@ -684,16 +510,14 @@ function renderMore() {
     document.querySelector('.main').append(sec);
   }
   sec.hidden = false;
-  const links = [['alerts', 'i-alerts', 'Alerts', can('operator')],
-                 ['team', 'i-team', 'Team', S.me.mode === 'multi' && can('owner')],
-                 ['admin', 'i-admin', 'Server', S.me.mode === 'multi' && S.me.admin],
-                 ['account', 'i-user', 'Account', true], ['about', 'i-book', 'License & open source', true]];
+  const links = [['alerts', 'i-alerts', 'Alerts'], ['account', 'i-user', 'Account'],
+                 ['about', 'i-book', 'License & open source']];
   const icon = id => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     s.setAttribute('class', 'i'); const u = document.createElementNS('http://www.w3.org/2000/svg', 'use');
     u.setAttribute('href', '#' + id); s.append(u); return s; };
   const nav = sec.querySelector('#more-nav');
-  nav.replaceChildren(...links.filter(l => l[3]).map(([v, ic, label]) => el('a', { href: href(v) }, icon(ic), label)));
-  if (can('operator')) nav.append(el('a', { href: $('remote-obs').href, target: '_blank', rel: 'noopener' }, icon('i-monitor'), 'Remote OBS'));
+  nav.replaceChildren(...links.map(([v, ic, label]) => el('a', { href: href(v) }, icon(ic), label)));
+  nav.append(el('a', { href: $('remote-obs').href, target: '_blank', rel: 'noopener' }, icon('i-monitor'), 'Remote OBS'));
 }
 
 // ------------------------------------------------------------------ boot ---
@@ -705,7 +529,6 @@ async function reloadMe() {
   S.me = await api('GET', '/api/me');
   $('who').textContent = S.me.user;
   route();
-  refreshOverview();
 }
 
 addEventListener('hashchange', route);
@@ -715,5 +538,4 @@ reloadMe().then(() => {
   // stay current wherever you are.
   setInterval(() => { if (!document.hidden) { pollStatus(); pollLog(); } }, 2000);
   setInterval(() => { if (S.view === 'brb' && !document.hidden) loadBrb(); }, 5000);
-  setInterval(() => { if (!document.hidden) refreshOverview(); }, 10000);
 }).catch(() => {});

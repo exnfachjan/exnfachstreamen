@@ -5,9 +5,8 @@
 # published, so the tunnel is the only way in.
 #
 # Every request except the login itself is checked by the dashboard
-# (forward_auth -> /auth/verify) against the session cookie it issued. For a
-# streamer's remote desktop the dashboard also checks that the user is at
-# least an operator of that streamer.
+# (forward_auth -> /auth/verify) against the session cookie it issued, the
+# remote desktop included.
 
 {
 	auto_https off
@@ -19,22 +18,18 @@
 		reverse_proxy dashboard:8000
 	}
 
-	# Remote OBS per streamer (KasmVNC web client):
-	#   /obs/<id>/vnc.html?path=obs/<id>/websockify&autoconnect=true
-	# The id pattern matches the dashboard's (stack.py TENANT_ID_RE), so the
-	# upstream host can only ever be obs-<something valid>. Every streamer's
-	# OBS answers to obs-<id>; main's through a network alias.
-	@obs path_regexp obs ^/obs/([a-z][a-z0-9]{1,15})/
-	handle @obs {
+	# Remote OBS (KasmVNC web client):
+	#   /obs/vnc.html?path=obs/websockify&autoconnect=true
+	handle /obs/* {
 		forward_auth dashboard:8000 {
 			uri /auth/verify
 		}
-		uri strip_prefix /obs/{re.obs.1}
-		reverse_proxy obs-{re.obs.1}:6080
+		uri strip_prefix /obs
+		reverse_proxy obs:6080
 	}
 
-	# Old bookmark (before multi-streamer support) -> main's remote desktop.
-	redir /obs/vnc.html /obs/main/vnc.html?path=obs/main/websockify&autoconnect=true 302
+	# Old bookmark -> the remote desktop's current address.
+	redir /obs/main/* /obs/vnc.html?path=obs/websockify&autoconnect=true 302
 
 	handle {
 		forward_auth dashboard:8000 {

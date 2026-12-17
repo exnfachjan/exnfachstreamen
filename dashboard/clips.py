@@ -3,8 +3,8 @@
 # in the repository root. Selling this software is not permitted.
 """BRB clip player: a streamer's own Twitch clips, played on the BRB screen.
 
-Per tenant: up to MAX_CLIPS clips in <media>/brb/clips, listed in index.json,
-played by a browser source in that tenant's OBS (static/brb-player.html).
+Up to MAX_CLIPS clips in <media>/brb/clips, listed in index.json, played by
+a browser source in OBS (static/brb-player.html).
 
 yt-dlp lists clips through Twitch's public site API, so no Twitch app or
 token is needed. Twitch serves clips as HEVC only, and the Chromium inside
@@ -100,7 +100,7 @@ def _matches(p, listing):
 
 
 def refresh(t):
-    """Bring the tenant's clip folder in line with its settings."""
+    """Bring the clip folder in line with the settings."""
     st = _st(t.id)
     p = stack.load_config(t)["brb_player"]
     if p["mode"] != "clips" or not p["clips_channel"]:
@@ -202,17 +202,16 @@ def refresh_async(t):
 
 
 def loop():
-    """Periodic refresh for every tenant, one after another."""
-    for t in stack.tenants():
-        _st(t.id)["status"]["count"] = len(index(t))
+    """Periodic refresh."""
+    t = stack.STREAMER
+    _st(t.id)["status"]["count"] = len(index(t))
     while True:
-        for t in stack.tenants():
-            refresh(t)
+        refresh(t)
         time.sleep(REFRESH_SEC)
 
 
 def apply_player(cl, t, player):
-    """Create or update the browser source in the tenant's BRB scene.
+    """Create or update the browser source in the BRB scene.
 
     The page is transparent while it has nothing to play, so the BRB media
     stays visible beneath it; that media is muted while clips are on.

@@ -1,6 +1,6 @@
 #!/bin/sh
-# Reloads nginx when the dashboard changes a streamer's restream file
-# (restream.d/tenant-<id>.conf: added, changed or removed). Polls names,
+# Reloads nginx when the dashboard changes the restream file
+# (restream.d/tenant-main.conf: added, changed or removed). Polls names,
 # mtimes and sizes every 3 s instead of using inotify - one package less, and
 # a few seconds before a new Twitch channel goes live do not matter.
 DIR=/etc/nginx/restream.d

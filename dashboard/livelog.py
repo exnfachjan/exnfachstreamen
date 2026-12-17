@@ -1,4 +1,4 @@
-"""Live log for the control room: one feed per streamer, merged from
+"""Live log for the control room, merged from
 
     panel      what was done in the dashboard (start, stop, scene, errors)
     watchdog   failover decisions          data/logs/watchdog-<id>.log
@@ -7,7 +7,7 @@
     camera     RTMP -> SRT bridge          data/logs/live-<publish key>.log
 
 The files are written by the other containers into data/logs (bind mounts in
-docker-compose.yml and the provisioner). A background thread tails them once
+docker-compose.yml). A background thread tails them once
 a second and stamps every new line with the time it arrived, which is what
 makes sources without their own timestamps (ffmpeg) sortable at all.
 
@@ -27,7 +27,7 @@ from collections import deque
 import stack
 
 LOG_DIR = stack.DATA / "logs"
-RING = 600                  # lines kept per streamer
+RING = 600                  # lines kept
 FIRST_READ = 4096           # bytes read from a file that existed at boot
 NEW_FILE_READ = 32768       # ... and from one that appeared later
 TRUNCATE_AT = 5 * 1024 ** 2  # ffmpeg logs grow forever; the reader trims them
@@ -235,10 +235,10 @@ def _loop():
     global _booted
     while True:
         try:
-            for t in stack.tenants():
-                f = feed(t.id)
-                for label, path in _sources(t):
-                    _read(t, f, label, path)
+            t = stack.STREAMER
+            f = feed(t.id)
+            for label, path in _sources(t):
+                _read(t, f, label, path)
             _booted = True
         except Exception:
             pass

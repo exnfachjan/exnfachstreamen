@@ -15,8 +15,6 @@
   <symbol id="i-control" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M8.5 15.5a5 5 0 0 1 0-7M15.5 8.5a5 5 0 0 1 0 7M5.6 18.4a9 9 0 0 1 0-12.8M18.4 5.6a9 9 0 0 1 0 12.8"/></symbol>
   <symbol id="i-outputs" viewBox="0 0 24 24"><path d="M4 12h11M11 7l5 5-5 5M20 5v14"/></symbol>
   <symbol id="i-brb" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M10 9v6M14 9v6"/></symbol>
-  <symbol id="i-team" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 19a6 6 0 0 1 12 0M16 5.3a3 3 0 0 1 0 5.4M18 19a6 6 0 0 0-2.4-4.8"/></symbol>
-  <symbol id="i-admin" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="6" rx="1.5"/><rect x="4" y="14" width="16" height="6" rx="1.5"/><path d="M8 7h.01M8 17h.01"/></symbol>
   <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/></symbol>
   <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/></symbol>
   <symbol id="i-book" viewBox="0 0 24 24"><path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5zM5 19.5A1.5 1.5 0 0 0 6.5 21H19"/></symbol>
@@ -32,24 +30,17 @@
   <aside class="side">
     <div class="brand"><span class="tally" id="brand-tally"></span><span class="wordmark">exnfach<span>streamen</span></span></div>
 
-    <div data-multi-tenant>
-      <div class="side-label">Streamers</div>
-      <div class="tenants" id="tenant-list"></div>
-    </div>
-
     <div class="side-label">Stream</div>
     <nav class="nav" id="nav">
       <a href="#" data-view="control"><svg class="i"><use href="#i-control"/></svg>Control room</a>
-      <a href="#" data-view="outputs" data-need="operator"><svg class="i"><use href="#i-outputs"/></svg>Encoder &amp; Twitch</a>
+      <a href="#" data-view="outputs"><svg class="i"><use href="#i-outputs"/></svg>Encoder &amp; Twitch</a>
       <a href="#" data-view="brb"><svg class="i"><use href="#i-brb"/></svg>BRB screen</a>
-      <a href="#" data-view="alerts" data-need="operator"><svg class="i"><use href="#i-alerts"/></svg>Alerts</a>
-      <a href="#" data-view="team" data-need="owner" data-mode="multi" hidden><svg class="i"><use href="#i-team"/></svg>Team</a>
-      <a href="#" data-view="admin" data-admin data-mode="multi" hidden><svg class="i"><use href="#i-admin"/></svg>Server</a>
+      <a href="#" data-view="alerts"><svg class="i"><use href="#i-alerts"/></svg>Alerts</a>
     </nav>
 
     <div class="side-foot">
       <nav class="nav">
-        <a href="#" id="remote-obs" target="_blank" rel="noopener" data-need="operator"><svg class="i"><use href="#i-monitor"/></svg>Remote OBS</a>
+        <a href="/obs/vnc.html?path=obs/websockify&amp;autoconnect=true" id="remote-obs" target="_blank" rel="noopener"><svg class="i"><use href="#i-monitor"/></svg>Remote OBS</a>
         <a href="#" data-view="account"><svg class="i"><use href="#i-user"/></svg>Account</a>
         <a href="#" data-view="about"><svg class="i"><use href="#i-book"/></svg>License &amp; open source</a>
       </nav>
@@ -61,7 +52,6 @@
   <!-- Phone top bar -->
   <header class="top">
     <span class="tally" id="top-tally"></span><span class="wordmark">exnfach<span>streamen</span></span>
-    <select id="tenant-select" aria-label="Streamer" data-multi-tenant></select>
   </header>
 
   <main class="main">
@@ -69,7 +59,7 @@
     <!-- ============================== control room -->
     <section class="view" data-section="control" hidden>
       <div class="page-head">
-        <div><h1 id="control-title">Control room</h1><div class="sub" id="control-sub">Scenes, failover and the camera's uplink</div></div>
+        <div><h1>Control room</h1><div class="sub">Scenes, failover and the camera's uplink</div></div>
       </div>
 
       <div class="control-grid">
@@ -83,7 +73,7 @@
                 <div class="clock" id="onair-clock">Not streaming</div>
               </div>
             </div>
-            <div class="go" data-need="operator">
+            <div class="go">
               <button class="btn-go btn-lg" id="start"><svg class="i"><use href="#i-play"/></svg>Start stream</button>
               <button class="btn-stop btn-lg" id="stop" hidden><svg class="i"><use href="#i-stop"/></svg>Stop stream</button>
             </div>
@@ -103,7 +93,7 @@
             <div class="legend"><span><i></i>Bitrate</span><span><i class="brb"></i>On BRB</span></div>
           </div>
           <div class="trace-wrap"><canvas id="trace" aria-label="Bitrate over the last two minutes"></canvas></div>
-          <div class="form-row" style="margin-top:16px" data-need="operator">
+          <div class="form-row" style="margin-top:16px">
             <button class="btn-sm" id="fix" title="Restarts the SRT source: fresh buffers, picture and sound back in sync. 1-2 s of black; Twitch keeps running.">Fix audio/video sync</button>
             <button class="btn-sm" id="mute">Mute camera audio</button>
           </div>
@@ -117,7 +107,7 @@
 
           <div class="row" style="margin-top:16px; border-top:1px solid var(--line)">
             <div class="grow"><div>Auto-BRB</div><div class="small muted">Switch to BRB when the camera's signal drops</div></div>
-            <button class="switch" id="failover" role="switch" aria-checked="true" aria-label="Auto-BRB" data-need="operator"></button>
+            <button class="switch" id="failover" role="switch" aria-checked="true" aria-label="Auto-BRB"></button>
           </div>
           <div class="warnbox" id="failover-warn" hidden>Auto-BRB is paused. Scenes stay where you put them, so you can build them. If the connection drops while you are live, viewers see a frozen picture. Turn it back on before you go live.</div>
         </div>
@@ -126,14 +116,14 @@
           <h2>Live scenes</h2>
           <div class="sub">More on-air layouts, like a second camera or picture-in-picture. Each one gets the camera feed wired in; arrange the rest in OBS</div>
           <div class="list" id="live-scenes"></div>
-          <div class="form-row" style="margin-top:12px" data-need="operator">
+          <div class="form-row" style="margin-top:12px">
             <input id="live-scene-name" type="text" placeholder="Scene name, e.g. PiP cam" maxlength="64">
             <button id="live-scene-add">Add live scene</button>
           </div>
         </div>
       </div>
 
-      <aside class="card livelog" data-need="operator" aria-label="Live log">
+      <aside class="card livelog" aria-label="Live log">
         <div class="log-head">
           <div><h2>Live log</h2><div class="sub">OBS, Auto-BRB, the Twitch relay and the camera, as it happens</div></div>
           <div class="log-tools">
@@ -162,7 +152,7 @@
           <p class="small muted" style="margin:12px 0 0">Apps that want server and key separately (OBS among them): server <code class="mono" id="url-rtmp-server">–</code>, key as above. RTMP needs H.264 and AAC; for HEVC use SRT or SRTLA.</p>
         </div>
 
-        <div class="card" data-need="owner">
+        <div class="card">
           <h2>Twitch destinations</h2>
           <div class="sub">OBS streams once; the server copies it to every channel here, without re-encoding</div>
           <div class="list" id="channels"></div>
@@ -201,7 +191,7 @@
         <div class="card">
           <h2>BRB media</h2>
           <div class="sub" id="brb-current">No BRB media yet</div>
-          <div class="form-row" data-need="operator">
+          <div class="form-row">
             <input id="brb-file" type="file" accept="video/*,image/*">
             <button id="brb-upload">Upload</button>
           </div>
@@ -238,7 +228,7 @@
               <label class="check"><input id="p-shuffle" type="checkbox">Shuffle</label>
               <label class="field" style="flex:1 1 200px">Volume <input id="p-volume" type="range" min="0" max="100"></label>
             </div>
-            <div class="form-row" data-need="operator">
+            <div class="form-row">
               <button class="btn-accent" id="p-save">Save clip settings</button>
               <button id="p-refresh" data-clips>Reload clips now</button>
             </div>
@@ -248,73 +238,13 @@
       </div>
     </section>
 
-    <!-- ============================== team -->
-    <section class="view" data-section="team" hidden>
-      <div class="page-head"><div><h1>Team</h1><div class="sub" id="team-sub">Who can work on this stream</div></div></div>
-      <div class="stack">
-        <div class="card">
-          <h2>Members</h2>
-          <div class="sub">Viewer sees the control room. Operator runs the show and gets the encoder URLs. Owner also manages Twitch and the team</div>
-          <div class="list" id="members"></div>
-          <div class="form-row" style="margin-top:12px">
-            <input id="member-name" type="text" placeholder="Account name" list="member-users" autocapitalize="none" spellcheck="false">
-            <datalist id="member-users"></datalist>
-            <select id="member-role" style="flex:0 1 160px"><option value="viewer">Viewer</option><option value="operator" selected>Operator</option><option value="owner">Owner</option></select>
-            <button id="member-add">Add to team</button>
-          </div>
-          <p class="small muted" style="margin:12px 0 0">Accounts are created by a server admin.</p>
-        </div>
-      </div>
-    </section>
-
-    <!-- ============================== server admin -->
-    <section class="view" data-section="admin" hidden>
-      <div class="page-head"><div><h1>Server</h1><div class="sub">Streamers and accounts on this machine</div></div></div>
-      <div class="stack">
-        <div class="card">
-          <h2>Streamers</h2>
-          <div class="sub">Each streamer gets an own stream key, OBS, watchdog, BRB and Twitch list. One OBS costs about 1-2 GB of memory and a share of the CPU</div>
-          <div class="list" id="admin-tenants"></div>
-          <div class="form-row" style="margin-top:12px">
-            <input id="t-id" type="text" placeholder="id, e.g. anna" maxlength="16" autocapitalize="none" spellcheck="false">
-            <input id="t-name" type="text" placeholder="Display name" maxlength="64">
-            <input id="t-owner" type="text" placeholder="Owner account (optional)" list="admin-users-list" autocapitalize="none" spellcheck="false">
-            <datalist id="admin-users-list"></datalist>
-            <button id="t-add">Add streamer</button>
-          </div>
-          <div class="small muted" style="margin-top:12px" id="prov-state"></div>
-        </div>
-
-        <div class="card">
-          <h2>Accounts</h2>
-          <div class="sub">Admins see and manage every streamer. Everyone else only sees the streamers whose team they are in</div>
-          <div class="list" id="admin-users"></div>
-          <div class="form-row" style="margin-top:12px">
-            <input id="u-name" type="text" placeholder="Account name" maxlength="32" autocapitalize="none" spellcheck="false">
-            <input id="u-pass" type="password" placeholder="Password, 10+ characters" autocomplete="new-password">
-            <label class="check" style="flex:0 0 auto"><input id="u-admin" type="checkbox">Admin</label>
-            <button id="u-add">Create account</button>
-          </div>
-        </div>
-      </div>
-    </section>
-
     <!-- ============================== account -->
     <section class="view" data-section="account" hidden>
       <div class="page-head"><div><h1>Account</h1><div class="sub" id="account-sub"></div></div></div>
       <div class="stack">
-        <div class="card" id="pw-card">
-          <h2>Change password</h2>
-          <div class="sub">You will be signed out everywhere afterwards</div>
-          <div class="form-row">
-            <input id="pw-current" type="password" placeholder="Current password" autocomplete="current-password">
-            <input id="pw-new" type="password" placeholder="New password, 10+ characters" autocomplete="new-password">
-            <button id="pw-save">Change password</button>
-          </div>
-        </div>
-        <div class="card" id="pw-builtin" hidden>
+        <div class="card">
           <h2>Password</h2>
-          <div class="sub" style="margin-bottom:0">This is the server's built-in admin account. Its password is the bcrypt hash in .env (DASH_PASS_HASH); see .env.example for how to make a new one.</div>
+          <div class="sub" style="margin-bottom:0">The password is the bcrypt hash in .env (DASH_PASS_HASH); see .env.example for how to make a new one.</div>
         </div>
         <div class="card">
           <h2>Sign out</h2>
@@ -345,7 +275,7 @@
   <!-- Phone tab bar -->
   <nav class="tabbar" id="tabbar">
     <a href="#" data-view="control"><svg class="i"><use href="#i-control"/></svg>Control</a>
-    <a href="#" data-view="outputs" data-need="operator"><svg class="i"><use href="#i-outputs"/></svg>Outputs</a>
+    <a href="#" data-view="outputs"><svg class="i"><use href="#i-outputs"/></svg>Outputs</a>
     <a href="#" data-view="brb"><svg class="i"><use href="#i-brb"/></svg>BRB</a>
     <a href="#" data-view="more"><svg class="i"><use href="#i-more"/></svg>More</a>
   </nav>

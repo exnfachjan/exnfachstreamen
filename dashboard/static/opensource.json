@@ -2,7 +2,7 @@
   "project": {
     "name": "exnfachstreamen",
     "license_text": [
-      "Copyright (c) 2026 exnfachjan. The dashboard, watchdog, provisioner, installer and configuration are licensed under the Apache License 2.0 with the Commons Clause.",
+      "Copyright (c) 2026 exnfachjan. The dashboard, watchdog, installer and configuration are licensed under the Apache License 2.0 with the Commons Clause.",
       "You may use, change and share it for free, including for streams you earn money with. You may not sell it: not as a product, not as paid hosting, and not as a paid service whose value comes mainly from this software.",
       "The obs/ and ingest/ folders build and configure GPL- and AGPL-licensed programs and stay under GPL-3.0-or-later. The full texts are in LICENSE, obs/LICENSE and ingest/LICENSE; the list below is also in OPEN-SOURCE.md."
     ]
@@ -29,8 +29,7 @@
     {"name": "Supervisor", "use": "Process manager in the ingest container", "license": "BSD-style (Repoze)", "url": "https://github.com/Supervisor/supervisor"},
     {"name": "Caddy", "use": "Login gate in front of the panel", "license": "Apache-2.0", "url": "https://github.com/caddyserver/caddy"},
     {"name": "cloudflared", "use": "Cloudflare Tunnel to the panel", "license": "Apache-2.0", "url": "https://github.com/cloudflare/cloudflared"},
-    {"name": "Docker CLI, Docker Compose", "use": "Creating per-streamer containers (provisioner)", "license": "Apache-2.0", "url": "https://github.com/docker/compose"},
-    {"name": "Python", "use": "Dashboard, watchdog, provisioner", "license": "PSF-2.0", "url": "https://www.python.org/"},
+    {"name": "Python", "use": "Dashboard, watchdog", "license": "PSF-2.0", "url": "https://www.python.org/"},
     {"name": "FastAPI", "use": "Dashboard web API", "license": "MIT", "url": "https://github.com/fastapi/fastapi"},
     {"name": "Starlette", "use": "Web toolkit under FastAPI", "license": "BSD-3-Clause", "url": "https://github.com/Kludex/starlette"},
     {"name": "Pydantic", "use": "Request validation", "license": "MIT", "url": "https://github.com/pydantic/pydantic"},

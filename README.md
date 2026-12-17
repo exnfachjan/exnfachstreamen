@@ -9,9 +9,7 @@ A self-hosted "never drop your stream" rig: SRT / SRTLA / RTMP ingest under
 your phone's connection dies, and simultaneous restreaming to as many Twitch
 channels as you want.
 
-Runs for **one streamer** (single mode) or **several** (multi mode: each with
-an own key, OBS, BRB and Twitch list, plus team accounts with roles - see
-[docs/multi-user.md](docs/multi-user.md)). The installer asks which.
+One server, one streamer, one login.
 
 This is a merge of two prior projects:
 
@@ -37,7 +35,7 @@ Step by step from a fresh Hetzner server, including OS, SSH and Cloudflare:
 # as root
 git clone https://github.com/exnfachjan/exnfachstreamen.git /opt/exnfachstreamen
 cd /opt/exnfachstreamen
-./install.sh                 # asks: single or multi
+./install.sh
 ```
 
 The installer detects the host, fixes what that host gets wrong, installs
@@ -89,15 +87,10 @@ Phone / encoder (SRTLA, SRT, or RTMP - one key works for all three)
       │  LIVE ⇄ BRB, pushes to ingest's "restream" app
       ▼
   watchdog   - polls sls's stats API, drives OBS scene failover
-  dashboard  - control room: status, scenes, encoder URLs, Twitch, BRB, team
+  dashboard  - control room: status, scenes, encoder URLs, Twitch, BRB, alerts, live log
   caddy      - internal login gate (forward_auth) for dashboard and remote OBS
   cloudflared- Cloudflare Tunnel: the only way into the panel, no open web ports
-  provisioner- multi mode only: one obs-<id> + watchdog-<id> per streamer
 ```
-
-In multi mode every streamer has the OBS + watchdog pair to themselves; the
-ingest, dashboard, Caddy and tunnel are shared. Each streamer's key pair is
-registered in sls, and each gets an own nginx `restream-<id>` application.
 
 One publish key (`PUBLISH_KEY`) works for SRTLA, SRT and RTMP alike - that
 was streamserver's flagship feature and it's preserved here. OBS never talks
@@ -152,8 +145,7 @@ Full server setup, pick the one matching your hardware:
 | `ingest/` | `sls` + `srtla_rec` + nginx-rtmp, single stream key, Twitch fan-out |
 | `obs/` | OBS Studio built from source (amd64 and arm64) + headless entrypoint. CEF for browser sources on amd64 |
 | `watchdog/` | BRB failover daemon. Polls `ingest`'s sls stats, drives scene switching across several live scenes |
-| `dashboard/` | FastAPI control panel: stream and scene control, live scenes, Auto-BRB switch, connection info, Twitch destinations, BRB media, accounts and streamers |
-| `provisioner/` | Multi mode: creates/removes per-streamer OBS and watchdog containers |
+| `dashboard/` | FastAPI control panel: stream and scene control, live scenes, Auto-BRB switch, connection info, Twitch destinations, BRB media, alerts, live log |
 | `shared/` | Own obs-websocket client, used by dashboard and watchdog |
 | `caddy/` | Internal auth gate behind the tunnel (plain HTTP, no ports) |
 | `docs/` | Install guide, Cloudflare tunnel, BRB playlist, server (Hetzner/amd64, Oracle/arm64) and phone setup |
@@ -194,11 +186,11 @@ was confirmed against the real build.
 
 Not yet verified:
 
-- **The redesigned panel, multi mode and the rewritten watchdog** (own
+- **The redesigned panel and the rewritten watchdog** (own
   obs-websocket client instead of obsws-python, canvas size read from OBS).
   Python and JavaScript are syntax-checked and the obs-websocket handshake
   follows the published protocol, but none of it has run against a real OBS
-  or a real multi-streamer setup yet. Test on a staging box before a stream.
+  yet. Test on a staging box before a stream.
 
 - **`install.sh` on a fresh server.** Its parts were exercised individually on
   an already-configured machine; a run from a clean OS install has not happened.

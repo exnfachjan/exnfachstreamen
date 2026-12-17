@@ -1,21 +1,16 @@
 # Copyright (c) 2026 exnfachjan
 # Licensed under the Apache License 2.0 with the Commons Clause - see LICENSE
 # in the repository root. Selling this software is not permitted.
-"""Streamers ("tenants") and everything the stack keeps per streamer.
+"""The streamer's pipeline and everything the panel keeps about it.
 
-A tenant is one streamer's complete pipeline: an ingest key pair in sls, an
-OBS instance with its own watchdog, a restream application in nginx with its
-Twitch targets, a config file and a media folder.
+One stack, one streamer: an ingest key pair in sls (registered by the ingest
+container from .env), the OBS instance with its watchdog, a restream
+application in nginx with the Twitch targets, a config file and a media
+folder.
 
-`main` always exists. Its keys come from .env (PUBLISH_KEY, PLAY_KEY,
-RESTREAM_KEY) and its OBS/watchdog are the `obs` and `watchdog` services in
-docker-compose.yml, reachable as obs-main / watchdog-main through network
-aliases - so single mode is simply "only main", and an existing install keeps
-its data where it was (data/config, data/media).
-
-Further tenants exist only in multi mode. Their keys are generated here and
-stored in data/tenants.json; their containers are created by the provisioner
-service (provisioner/provisioner.py) from that same file.
+The nginx application is still called restream-main and the logs live in
+data/logs/obs-main and *-main.log: names from earlier versions, kept so
+existing installs need no migration.
 """
 
 import json
@@ -24,21 +19,15 @@ import re
 import secrets
 import shlex
 import threading
-import time
 from pathlib import Path
 
 import requests
 
 from obsws import Client
 
-MODE = "multi" if os.environ.get("STACK_MODE", "single").strip().lower() == "multi" else "single"
-
 OBS_PORT = int(os.environ.get("OBS_PORT", "4455"))
 OBS_PASSWORD = os.environ["OBS_WS_PASSWORD"]
 STATS_URL = os.environ.get("INGEST_STATS_URL", "http://ingest:8080")
-SLS_KEY_FILE = Path(os.environ.get("SLS_API_KEY_FILE", "/sls/api_key"))
-PROVISIONER_URL = os.environ.get("PROVISIONER_URL", "http://provisioner:8090")
-PROVISION_TOKEN = os.environ.get("PROVISION_TOKEN", "")
 
 PUBLIC_HOST = os.environ.get("PUBLIC_HOST", "")
 SRTLA_PORT = os.environ.get("SRTLA_PORT", "5000")
@@ -47,10 +36,6 @@ RTMP_PORT = os.environ.get("RTMP_PORT", "1935")
 
 DATA = Path(os.environ.get("DATA_DIR", "/srv/data"))
 RESTREAM_DIR = Path(os.environ.get("RESTREAM_DIR", "/restream.d"))
-TENANTS_FILE = DATA / "tenants.json"
-
-MAIN = "main"
-TENANT_ID_RE = re.compile(r"^[a-z][a-z0-9]{1,15}$")
 # Printable, short. Rendered as text everywhere, never as HTML.
 LABEL_RE = re.compile(r"^[^\x00-\x1f\x7f]{1,64}$")
 # Twitch stream keys go into an nginx config as a command argument. Quoting
@@ -70,9 +55,6 @@ SCENE_ALERTS = "Alerts"       # browser overlays; nested into every scene by the
 
 TWITCH_HOST, TWITCH_APP = "live.twitch.tv", "app"
 
-ROLES = ("viewer", "operator", "owner")
-RANK = {"viewer": 1, "operator": 2, "owner": 3, "admin": 4}
-
 
 def atomic_write(path, text, mode=None):
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -83,162 +65,42 @@ def atomic_write(path, text, mode=None):
     tmp.replace(path)
 
 
-# ---------------------------------------------------------------- tenants ---
+# --------------------------------------------------------------- streamer ---
 
-class Tenant:
-    def __init__(self, tid, rec):
-        self.id = tid
-        self.name = rec.get("name") or tid
-        self.members = {u: r for u, r in (rec.get("members") or {}).items() if r in ROLES}
-        if tid == MAIN:
-            self.publish_key = os.environ["PUBLISH_KEY"]
-            self.play_key = os.environ["PLAY_KEY"]
-            self.restream_key = os.environ["RESTREAM_KEY"]
-        else:
-            self.publish_key = rec["publish_key"]
-            self.play_key = rec["play_key"]
-            self.restream_key = rec["restream_key"]
+class Streamer:
+    """Keys from .env, paths under data/, names inside the compose network."""
 
-    # Paths as the dashboard sees them. main keeps the pre-multi layout.
-    @property
-    def root(self):
-        return DATA if self.id == MAIN else DATA / "tenants" / self.id
+    id = "main"
 
-    @property
-    def config_file(self):
-        return self.root / "config" / "config.json"
+    def __init__(self):
+        self.publish_key = os.environ["PUBLISH_KEY"]
+        self.play_key = os.environ["PLAY_KEY"]
+        self.restream_key = os.environ["RESTREAM_KEY"]
 
-    @property
-    def media_dir(self):
-        return self.root / "media" / "brb"
+    root = DATA
+    config_file = DATA / "config" / "config.json"
+    media_dir = DATA / "media" / "brb"
+    clips_dir = media_dir / "clips"
 
-    @property
-    def clips_dir(self):
-        return self.media_dir / "clips"
-
-    # The same media folder as the tenant's OBS sees it.
+    # The same media folder as OBS sees it.
     def obs_path(self, path):
         return "/media/brb/" + str(path.relative_to(self.media_dir)).replace(os.sep, "/")
 
-    @property
-    def obs_host(self):
-        return f"obs-{self.id}"
-
-    @property
-    def watchdog_url(self):
-        return f"http://watchdog-{self.id}:8081"
-
-    @property
-    def restream_app(self):
-        return f"restream-{self.id}"
-
-    @property
-    def player_url(self):
-        return f"http://dashboard:8000/brb/{self.id}/player"
-
-    def public(self):
-        return {"id": self.id, "name": self.name}
+    obs_host = "obs"
+    watchdog_url = "http://watchdog:8081"
+    restream_app = "restream-main"
+    player_url = "http://dashboard:8000/brb/player"
 
 
-_tenants_lock = threading.RLock()
+STREAMER = Streamer()
 
 
-def _read_tenants_file():
-    try:
-        return json.loads(TENANTS_FILE.read_text()).get("tenants") or {}
-    except (OSError, ValueError):
-        return {}
-
-
-def _write_tenants_file(recs):
-    atomic_write(TENANTS_FILE, json.dumps({"tenants": recs}, indent=2), mode=0o600)
-
-
-def tenants():
-    """All tenants, main first. In single mode that is main alone."""
-    recs = _read_tenants_file()
-    out = [Tenant(MAIN, recs.get(MAIN) or {"name": "Main"})]
-    if MODE == "multi":
-        for tid in sorted(recs):
-            if tid != MAIN and TENANT_ID_RE.match(tid):
-                try:
-                    out.append(Tenant(tid, recs[tid]))
-                except KeyError:
-                    pass   # half-written record; ignored rather than fatal
-    return out
-
-
-def get_tenant(tid):
-    for t in tenants():
-        if t.id == tid:
-            return t
-    return None
-
-
-def create_tenant(tid, name, owner=None):
-    with _tenants_lock:
-        recs = _read_tenants_file()
-        if tid == MAIN or tid in recs:
-            raise ValueError(f"{tid} already exists")
-        recs[tid] = {
-            "name": name,
-            "publish_key": secrets.token_hex(16),
-            # The play key is only ever used inside the compose network, but
-            # it has to be unique per streamer in sls.
-            "play_key": f"play-{tid}-{secrets.token_hex(4)}",
-            "restream_key": secrets.token_hex(16),
-            "members": {owner: "owner"} if owner else {},
-            "created": int(time.time()),
-        }
-        _write_tenants_file(recs)
-    return get_tenant(tid)
-
-
-def delete_tenant(tid):
-    with _tenants_lock:
-        recs = _read_tenants_file()
-        rec = recs.pop(tid, None)
-        _write_tenants_file(recs)
-    return rec
-
-
-def rename_tenant(tid, name):
-    with _tenants_lock:
-        recs = _read_tenants_file()
-        recs.setdefault(tid, {})["name"] = name
-        _write_tenants_file(recs)
-
-
-def set_member(tid, user, role):
-    """role None removes the user from the tenant."""
-    with _tenants_lock:
-        recs = _read_tenants_file()
-        rec = recs.setdefault(tid, {"name": "Main"} if tid == MAIN else {})
-        members = rec.setdefault("members", {})
-        if role is None:
-            members.pop(user, None)
-        else:
-            members[user] = role
-        _write_tenants_file(recs)
-
-
-def forget_user(user):
-    with _tenants_lock:
-        recs = _read_tenants_file()
-        for rec in recs.values():
-            (rec.get("members") or {}).pop(user, None)
-        _write_tenants_file(recs)
-
-
-def tenant_by_publish_key(key):
-    for t in tenants():
-        if key and secrets.compare_digest(key, t.publish_key):
-            return t
-    return None
+def is_publish_key(key):
+    return bool(key) and secrets.compare_digest(key, STREAMER.publish_key)
 
 
 # ----------------------------------------------------------------- config ---
-# Per-tenant config.json. The watchdog reads the same file (live_scenes,
+# config.json. The watchdog reads the same file (live_scenes,
 # failover_enabled), so missing keys are written back on boot.
 
 CLIP_RANGES = ("24hr", "7d", "30d", "6m", "1y", "all")
@@ -310,7 +172,7 @@ def update_config(t, fn):
 # --------------------------------------------------------------- restream ---
 
 def write_restream(t, channels):
-    """One nginx-rtmp application per tenant: OBS pushes into it, and one
+    """One nginx-rtmp application: OBS pushes into it, and one
     ffmpeg relay per Twitch channel pushes out of it (ingest/conf/
     push-to-rtmp.sh). ffmpeg rather than nginx's own `push`, which crashes the
     whole worker when a target resolves to an unreachable IPv6 address.
@@ -320,7 +182,7 @@ def write_restream(t, channels):
         "    live on;",
         "    record off;",
         "    notify_method post;",
-        f"    on_publish http://dashboard:8000/rtmp/auth/restream/{t.id};",
+        "    on_publish http://dashboard:8000/rtmp/auth/restream;",
     ]
     for c in channels:
         if not STREAM_KEY_RE.match(c["key"]) or not re.match(r"^[0-9a-f]{8}$", c["id"]):
@@ -330,41 +192,12 @@ def write_restream(t, channels):
             f"{shlex.quote(TWITCH_HOST)} {shlex.quote(TWITCH_APP)} {c['key']} $app "
             f">>/var/log/exnfach/restream-{t.id}-{c['id']}.log 2>&1;")
     lines.append("}")
+    # Historical file name, kept on purpose: a second file with the
+    # same application name would stop nginx from loading either.
     atomic_write(RESTREAM_DIR / f"tenant-{t.id}.conf", "\n".join(lines) + "\n")
 
 
-def remove_restream(tid):
-    (RESTREAM_DIR / f"tenant-{tid}.conf").unlink(missing_ok=True)
-
-
-# -------------------------------------------------------------------- sls ---
-
-def sls_register(t):
-    """Register the tenant's publish/play pair in sls. main is registered by
-    the ingest container itself from .env. Repeating it is harmless."""
-    if t.id == MAIN:
-        return True
-    try:
-        key = SLS_KEY_FILE.read_text().strip()
-        r = requests.post(f"{STATS_URL}/api/stream-ids", timeout=5,
-                          headers={"Authorization": f"Bearer {key}"},
-                          json={"publisher": t.publish_key, "player": t.play_key,
-                                "description": t.id})
-        return r.status_code < 500
-    except (OSError, requests.RequestException):
-        return False
-
-
-def sls_unregister(play_key):
-    """Best effort. Even if sls keeps the pair, RTMP is gated by the
-    dashboard, and the deleted tenant has no OBS left to read it."""
-    try:
-        key = SLS_KEY_FILE.read_text().strip()
-        requests.delete(f"{STATS_URL}/api/stream-ids/{play_key}", timeout=5,
-                        headers={"Authorization": f"Bearer {key}"})
-    except (OSError, requests.RequestException):
-        pass
-
+# ----------------------------------------------------------------- ingest ---
 
 def ingest_stats(t):
     try:
@@ -413,7 +246,7 @@ def _client(t):
             try:
                 cl = Client(t.obs_host, OBS_PORT, OBS_PASSWORD, timeout=5)
             except Exception as e:
-                raise OBSUnavailable(f"OBS of {t.name} is not reachable ({e})")
+                raise OBSUnavailable(f"OBS is not reachable ({e})")
             _obs[t.id] = cl
         return cl
 
@@ -441,7 +274,7 @@ def obs(t, fn):
         except Exception as e:
             drop_client(t.id)
             if attempt == 2:
-                raise OBSUnavailable(f"OBS of {t.name}: {e}")
+                raise OBSUnavailable(f"OBS: {e}")
 
 
 def point_obs_at_restream(t):
@@ -455,28 +288,5 @@ def point_obs_at_restream(t):
 def watchdog_state(t):
     try:
         return requests.get(t.watchdog_url, timeout=1.5).json()
-    except (requests.RequestException, ValueError):
-        return None
-
-
-# ------------------------------------------------------------ provisioner ---
-
-def provision():
-    """Ask the provisioner to bring containers in line with tenants.json.
-    Returns immediately; the provisioner works in the background."""
-    if MODE != "multi":
-        return False
-    try:
-        r = requests.post(f"{PROVISIONER_URL}/apply", timeout=5,
-                          headers={"X-Provision-Token": PROVISION_TOKEN})
-        return r.status_code == 202
-    except requests.RequestException:
-        return False
-
-
-def provisioner_status():
-    try:
-        return requests.get(f"{PROVISIONER_URL}/status", timeout=3,
-                            headers={"X-Provision-Token": PROVISION_TOKEN}).json()
     except (requests.RequestException, ValueError):
         return None

@@ -1,12 +1,11 @@
 # Copyright (c) 2026 exnfachjan
 # Licensed under the Apache License 2.0 with the Commons Clause - see LICENSE
 # in the repository root. Selling this software is not permitted.
-"""BRB failover for one streamer's OBS.
+"""BRB failover for OBS.
 
-One watchdog runs per OBS instance (in multi-streamer mode: one per
-streamer). Each tick it asks sls whether the phone is really sending - a
-publisher exists AND its bitrate is above zero - and moves OBS between the
-streamer's live scenes and BRB:
+Each tick it asks sls whether the camera is really sending - a publisher
+exists AND its bitrate is above zero - and moves OBS between the live
+scenes and BRB:
 
     live scene --ingest dead for DOWN_THRESHOLD_SEC--> BRB
     BRB --ingest healthy for UP_THRESHOLD_SEC--> restart Ingest --> live scene
@@ -99,8 +98,8 @@ TESTBILD_URL = os.environ.get("TESTBILD_URL", "http://dashboard:8000/testbild")
 # overlays.py); the watchdog nests it into every other scene, new ones too.
 ALERTS = "Alerts"
 # The camera feed is decoded on the iGPU (VAAPI) when one is passed in; on
-# the CPU a 1080p60 H.264 stream costs a core or more. docker-compose.igpu.yml
-# and the provisioner set HW_DECODE=1 next to the /dev/dri passthrough.
+# the CPU a 1080p60 H.264 stream costs about half a core. Opt-in through
+# docker-compose.igpu.yml (HW_DECODE=1): it stalled the source on Kaby Lake.
 HW_DECODE = os.environ.get("HW_DECODE", "0") in ("1", "true", "yes")
 # How often the watchdog checks that the test scene still exists. It cannot
 # be protected from deletion in OBS, so it is put back instead.

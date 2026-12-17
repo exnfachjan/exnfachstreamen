@@ -308,54 +308,36 @@ ensure_tunnel_env() {
     fi
 }
 
-# ------------------------------------------------------------------ mode ---
-# single: one login (DASH_USER), one streamer - the classic setup.
-# multi:  several streamers, each with an own stream key, OBS, watchdog, BRB
-#         and Twitch list, plus team accounts with roles. Needs the
-#         provisioner service (compose profile "multi"), which holds the Docker
-#         socket to create per-streamer containers.
-#
-# Asked once and remembered in .env as STACK_MODE; MODE_OVERRIDE (install.sh
-# --mode) changes it. Existing installs from before this option default to
-# single, which is exactly what they were.
-ensure_mode_env() {
-    local mode
-    mode="${MODE_OVERRIDE:-$(env_get STACK_MODE)}"
-    if [ -z "$mode" ]; then
-        info "single = one login, one streamer."
-        info "multi  = several streamers (each its own OBS, ~1-2 GB RAM each)"
-        info "         and team accounts with roles (viewer / operator / owner)."
-        mode="$(ask 'Users - single or multi' single)"
-    fi
-    case "$mode" in
-        single|multi) ;;
-        *) die "mode must be single or multi" ;;
-    esac
-    env_set STACK_MODE "$mode"
-
-    if [ "$mode" = multi ]; then
-        [ -n "$(env_get PROVISION_TOKEN)" ] || env_set PROVISION_TOKEN "$(openssl rand -hex 24)"
-        env_set STACK_DIR "$PWD"
-        env_set COMPOSE_PROJECT_NAME exnfachstreamen
-        env_set COMPOSE_PROFILES multi
-        [ -f docker-compose.tenants.yml ] || printf '{"services": {}}\n' > docker-compose.tenants.yml
-    else
-        env_set COMPOSE_PROFILES ""
-    fi
-    sync_compose_file
-    ok "mode: $mode"
+# --------------------------------------------------- multi-user leftovers ---
+# Earlier versions could run several streamers (STACK_MODE=multi) with a
+# provisioner service and a generated docker-compose.tenants.yml. That is
+# gone: this takes an .env from such an install back to the one-streamer
+# setup. The next `docker compose up -d --remove-orphans` then removes the
+# provisioner and the other streamers' containers. Their files in
+# data/tenants/ and their OBS volumes stay on disk.
+env_del() {
+    local tmp
+    grep -qE "^$1=" .env 2>/dev/null || return 0
+    tmp="$(mktemp)"
+    grep -vE "^$1=" .env > "$tmp" || true
+    cat "$tmp" > .env; rm -f "$tmp"   # keeps .env's mode 600
 }
 
-# Keep docker-compose.tenants.yml in COMPOSE_FILE exactly when in multi mode,
-# so a plain `docker compose up -d` (update.sh) manages every streamer's
-# containers too.
-sync_compose_file() {
-    local cur mode
-    cur="$(env_get COMPOSE_FILE)"; mode="$(env_get STACK_MODE)"
-    [ -n "$cur" ] || return 0
-    cur="$(printf '%s' "$cur" | tr ':' '\n' | grep -vx 'docker-compose.tenants.yml' | paste -sd: -)"
-    [ "$mode" = multi ] && cur="$cur:docker-compose.tenants.yml"
-    env_set COMPOSE_FILE "$cur"
+retire_multi_env() {
+    local was cur
+    was="$(env_get STACK_MODE)"
+    env_del STACK_MODE; env_del PROVISION_TOKEN; env_del STACK_DIR
+    if [ "$(env_get COMPOSE_PROFILES)" = multi ]; then env_del COMPOSE_PROFILES; fi
+    cur="$(env_get COMPOSE_FILE)"
+    if printf '%s' "$cur" | tr ':' '\n' | grep -qx 'docker-compose.tenants.yml'; then
+        env_set COMPOSE_FILE "$(printf '%s' "$cur" | tr ':' '\n' | grep -vx 'docker-compose.tenants.yml' | paste -sd: -)"
+    fi
+    rm -f docker-compose.tenants.yml
+    if [ "$was" = multi ]; then
+        ok "switched from multi to single: one streamer, one login"
+        [ -d data/tenants ] && info "${DIM}Other streamers' files stay in data/tenants/ - delete them by hand if unwanted.$RST"
+    fi
+    return 0
 }
 
 # ----------------------------------------------------------- resolution ---

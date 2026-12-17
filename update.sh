@@ -70,9 +70,7 @@ fi
 # -------------------------------------------------------------------- env ---
 step "Configuration (.env)"
 ensure_tunnel_env
-# Installs from before the single/multi choice become "single" - unchanged.
-MODE_OVERRIDE="$(env_get STACK_MODE)"; MODE_OVERRIDE="${MODE_OVERRIDE:-single}"
-ensure_mode_env
+retire_multi_env
 
 chown_app "$APP_USER"
 
@@ -86,7 +84,8 @@ step "Restart"
 confirm "Restart the changed containers now? (a live stream drops for a few seconds)" y \
     || { info "Not restarted. Later: docker compose up -d --remove-orphans"; exit 0; }
 # --remove-orphans: drops services that no longer exist in the compose file
-# (nothing to do on most updates).
+# (nothing to do on most updates; after leaving multi mode: the provisioner
+# and the other streamers' containers).
 docker compose up -d --remove-orphans
 restart_ingest_after_up
 

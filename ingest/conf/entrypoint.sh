@@ -16,15 +16,17 @@ DB="$STATE/streams.db"
 mkdir -p "$STATE"
 chown sls:sls "$STATE" 2>/dev/null || true
 
-# restream.d holds one tenant-<id>.conf per streamer, written by the
-# dashboard. targets.conf is the pre-multi-streamer format (bare exec_push
-# lines meant for inside an application block); at server level it would
-# stop nginx from starting, so it goes. The dashboard rewrites main's file
-# from its own config on every start.
+# restream.d holds the restream application (tenant-main.conf), written by
+# the dashboard. targets.conf is an old format (bare exec_push lines meant
+# for inside an application block); at server level it would stop nginx
+# from starting, so it goes. Leftover tenant-*.conf files of other streamers
+# from earlier versions go too. The dashboard rewrites its file from its own
+# config on every start.
 mkdir -p /etc/nginx/restream.d
 # ffmpeg relay logs, on the host under data/logs for the live log.
 mkdir -p /var/log/exnfach
 rm -f /etc/nginx/restream.d/targets.conf
+find /etc/nginx/restream.d -name 'tenant-*.conf' ! -name tenant-main.conf -delete
 
 if [ ! -f "$DB" ]; then
     echo "[init] first start - creating sls database ..."

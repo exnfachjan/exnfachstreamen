@@ -2,10 +2,10 @@
 <!--
   BRB player - loaded by OBS's "BRB Player" browser source while the BRB scene
   is on air (see dashboard/clips.py: apply_player). Not a page for people.
-  Served per streamer at /brb/<id>/player; its data sits next to it.
+  Served at /brb/player; its data sits next to it.
 
   Plays the channel's Twitch clips (downloaded and converted by the
-  dashboard, served from /brb/<id>/clips/).
+  dashboard, served from /brb/clips/).
 
   Clip overlay: title, "clipped by", date and game slide in for a few seconds
   at the start of each clip; optional countdown in the corner.
@@ -76,7 +76,7 @@ let cur = null;        // clip on screen
 // failure used to trigger BOTH onerror and play().catch, each starting the
 // next clip, doubling the playback chains on every failure until the page
 // flipped through clips every few milliseconds.
-// /brb/<id>/player -> /brb/<id>/player/state and .../log
+// /brb/player -> /brb/player/state and .../log
 const BASE = location.pathname.replace(/\/$/, '');
 let gen = 0;
 let failures = 0;      // clips failed in a row

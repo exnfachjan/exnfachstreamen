@@ -33,18 +33,17 @@ Now it only starts with `ENABLE_SUNSHINE=1`.
 
 ## Switching a whole OBS off
 
-When a streamer is not streaming at all for a while,
-`docker compose stop obs watchdog` (or `obs-<id> watchdog-<id>` in multi mode)
-frees nearly everything that OBS uses. The dashboard then shows "OBS not
-reachable" for that streamer, and **Start stream** does not work until
+When you are not streaming at all for a while,
+`docker compose stop obs watchdog` frees nearly everything that OBS uses. The
+dashboard then shows "OBS not reachable", and **Start stream** does not work until
 `docker compose start ...` brings it back (about 10-20 s until OBS answers).
 
-## Rough budget per streamer
+## Rough budget
 
 | Part | Memory | CPU |
 |---|---|---|
-| OBS (1080p60, software compositing) | 1-2 GB | the largest share; preview off saves a noticeable part of it |
+| OBS (1080p60) | 1-2 GB | the largest share in software; with the iGPU overlay drawing and encoding run on the GPU |
 | watchdog | ~30 MB | negligible |
-| ingest, dashboard, Caddy, cloudflared | shared by all streamers | small |
+| ingest, dashboard, Caddy, cloudflared | small | small |
 
 Encoding (x264, or VAAPI with the iGPU overlay) comes on top while streaming.

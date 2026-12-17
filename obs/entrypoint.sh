@@ -5,7 +5,7 @@ CONF="$HOME/.config/obs-studio"
 mkdir -p "$CONF/basic/profiles/IRL" "$CONF/basic/scenes" "$CONF/logs"
 
 # Everything this script and OBS print also goes to logs/console.log, which
-# is data/logs/obs-<id>/ on the host: the dashboard's live log shows it.
+# is data/logs/obs-main/ on the host: the dashboard's live log shows it.
 # OBS's own log file ends without a word when OBS crashes; this one does not.
 CONSOLE="$CONF/logs/console.log"
 [ -f "$CONSOLE" ] && [ "$(stat -c %s "$CONSOLE")" -gt 2000000 ] && : > "$CONSOLE"
